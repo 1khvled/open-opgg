@@ -24,6 +24,12 @@ Thumbs.db
 Desktop.ini
 .DS_Store
 
+# Rust build output and imported proprietary renderer
+rust/src-tauri/target/
+rust/node_modules/
+rust/src-tauri/assets/renderer/
+rust/cargo-*.log
+
 # Reverse-engineering scratch output (evidence lives in docs/rea/)
 docs/rea/raw/
 *.rea.json
@@ -31,3 +37,14 @@ rea-*.json
 _decompressed/
 _recovered/
 .playwright-cli/
+
+# Mock LCU test artifacts (self-signed cert and logs)
+rust/tools/mock-lcu/key.pem
+rust/tools/mock-lcu/cert.pem
+rust/tools/mock-lcu/*.log
+rust/tools/mock-lcu/server.out
+rust/tools/mock-lcu/server.err
+
+# Electron benchmark harness
+rust/tools/electron-bench/node_modules/
+rust/tools/electron-bench/package-lock.json

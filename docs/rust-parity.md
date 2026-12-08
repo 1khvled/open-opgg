@@ -1,0 +1,148 @@
+# Rust rewrite — parity checklist
+
+Ground truth: OP.GG for Desktop 3.4.4 (installed) and its local renderer.
+The renderer is the real one, so every route below is already pixel-identical
+once the Rust bridge answers its calls.
+
+## Routes
+
+- [x] /lol/home
+- [x] /lol/champions
+- [x] /lol/champions/:championName (aggregator implemented)
+- [x] /lol/combos — route does not exist in 3.4.4 (audit)
+- [x] /lol/live-op-champions — rendered 1,150 chars
+- [ ] /lol/live-op-champions/v2
+- [x] /lol/aram-mayhem — rendered 1,671 chars
+- [x] /lol/buff-nerf — rendered 2,469 chars
+- [x] /lol/modes/:mode?/:championId? — rendered 5,125 chars (/modes/aram/498)
+- [~] /lol/live/recommendation — 566 chars, settings-style shell
+- [ ] /lol/live/recommendation/v2
+- [x] /lol/live/multisearch — rendered 1,381 chars
+- [ ] /lol/live/champion/v3
+- [ ] /lol/live/ingame
+- [ ] /lol/live/end-of-game
+- [ ] /lol/match-detail
+- [~] /lol/stats — shell renders; content needs signed-in client
+- [~] /lol/collections — shell renders; desktop-api proxy verified, content needs signed-in client
+- [~] /lol/quickplay — shell renders; content needs signed-in client
+- [ ] /lol/quickplay/v2
+- [x] /lol/patch-notes — 20,121 chars
+- [ ] /lol/media/:type?
+- [ ] /lol/champion-expertise
+- [ ] /lol/brawl-tiers
+- [ ] /lol/swarm
+- [ ] /lol/swarm/tiers
+- [ ] /lol/jungle-camp-ranking
+- [ ] /lol/dooms-bot-ranking
+- [x] /lol/settings — settings shell renders
+
+## Shell
+
+- [x] main window, minimise/close
+- [x] titlebar drag via data-tauri-drag-region (verified: window moved 70->170 px)
+- [x] tray with open / overlay / settings / quit
+- [x] single instance
+- [x] opgg:// deep links
+- [x] settings persistence
+- [x] i18n catalogue loading
+- [x] telemetry/ad blocking
+- [x] overlay boot route #/lol (verified 5,734-char root)
+- [x] idle working-set trim on focus loss
+- [x] lazy overlay destroy (saves ~50 MB when hidden)
+- [x] side ad rail removed
+- [ ] window state restore
+- [ ] scale / DPI behaviour matching Electron
+
+## League Client
+
+- [x] process + lockfile discovery
+- [x] authenticated HTTPS client (self-signed)
+- [x] current summoner
+- [x] gameflow phase
+- [x] champion select session
+- [x] ready check polling
+- [x] auto-accept
+- [x] auto-runes / auto-spells / auto-item-set module (mock LCU verified)
+- [x] manual rune apply
+- [x] manual spell apply
+- [x] auto-runes on lock (verified against mock LCU: POST /lol-perks/v1/pages)
+- [x] auto item sets (verified against mock LCU: PUT /lol-item-sets)
+- [ ] auto pick / ban
+- [x] friends / invite handlers (not live-tested)
+- [ ] spectate
+- [x] end-of-game stats command
+- [ ] champion select event push
+
+## Overlay
+
+- [x] transparent frameless window
+- [x] always on top, skip taskbar
+- [x] click-through toggle
+- [x] global hotkeys
+- [x] dock to League window (overlay.rs)
+- [x] per-game HUD data push (champions payload verified on overlay; native injection separate)
+- [x] overlay initial route #/lol (root 5,734 chars)
+- [x] overlay:set-enabled semantics: enables the service without creating a window
+- [x] overlay:toggle creates/shows on hotkey; lazy memory preserved
+
+## Data
+
+- [x] champion tier list (renderer direct API, CORS * verified)
+- [x] champion detail aggregator
+- [x] rune page extraction
+- [x] summoner spell extraction
+- [x] item set extraction (champion::item_set)
+- [ ] tips (403 from this network)
+- [ ] leaderboard
+- [x] multi-search page rendered
+- [ ] summoner profile / match history
+- [x] buff-nerf page rendered; patch/media shells
+
+## Distribution
+
+- [x] NSIS installer: target/release/bundle/nsis/Open OP.GG_2.0.0_x64-setup.exe (11.8 MB)
+- [ ] portable build
+- [x] app icon and metadata
+- [x] headless smoke test (routes, overlay, memory)
+- [x] update check module (GitHub releases, no auto-install)
+
+## Verification — 2026-12-08
+
+Release build: `cargo build --release` + `npx tauri build` -> 2 min 13 s,
+installer 11,855,338 bytes, SHA256 29E6425E...E123800C.
+
+- `rust/tools/check-assets.mjs`: 9/9 PASS, 231 bundle chunks.
+- `rust/tools/verify-routes.mjs`: 11 League routes, all hashes advanced,
+  0 broken images. Screenshots in `docs/verify/rust-routes/`.
+  home 996 chars, champions 3,711, Ahri 1,773, modes 5,125, ARAM Mayhem
+  1,671, buff/nerf 2,469, multisearch 1,381, live-op 1,150.
+- Overlay: `#/lol`, root 5,734 chars (`overlay-main`, 1920x1080 canvas).
+  Lazy create/destroy verified: overlay adds a page only while enabled.
+- Drag: simulated titlebar drag moved the window from x=70 to x=170.
+- Release headless measurement: 430.2 MB working set / 462.7 MB private
+  after a route sweep; 294.2 MB / 7 processes in the final overlay-off smoke;
+  113.7 MB / 302.5 MB private / 0.12 % CPU in the final mock-LCU smoke.
+  Final release route sweep: 11/11, 0 broken images.
+- Electron floor: 510.2 MB, 5.31 % CPU, 14 processes at its error screen.
+
+## LCU / overlay real-client verification
+
+See docs/rust-live-client-verification.md. Real League client: current-summoner,
+call-lcu, ChampSelect/InProgress, practice lobby (queue 3140), Ahri pick,
+real auto-runes page "OP.GG Runes 1", real item set "OP.GG Ahri", real spells
+14/4, overlay payload lane mid / queue 3140 / champ 103.
+
+## Mock LCU verification
+
+See docs/rust-lcu-verification.md. Mock lockfile + HTTPS LCU verified
+current-summoner, call-lcu, auto-accept, auto-runes, auto-spells, auto-items,
+and the overlay champion payload (lane mid, queue 420, Ahri id 103).
+
+## Member / proxy pass
+
+- http-proxy: fetch and XHR to desktop-api.op.gg return 200 from the renderer;
+  XMLHttpRequest instance properties fixed.
+- member:login opens the real https://member.op.gg login page in a WebView2
+  window (browser args aligned with main/overlay).
+- Stats/collections/quickplay and live 5v5 still need a signed-in Riot account;
+  the later client restart came up unauthenticated.

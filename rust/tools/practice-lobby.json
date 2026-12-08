@@ -1,0 +1,21 @@
+{
+  "queueId": 3140,
+  "isCustom": true,
+  "customGameLobby": {
+    "lobbyName": "OPGG Practice",
+    "lobbyPassword": "",
+    "configuration": {
+      "mapId": 11,
+      "gameMode": "PRACTICETOOL",
+      "gameTypeConfig": {
+        "id": 1
+      },
+      "spectatorPolicy": "AllAllowed",
+      "teamSize": 5,
+      "maxPlayerCount": 0,
+      "gameServerRegion": "",
+      "spectatorDelayEnabled": false,
+      "hidePublicly": false
+    }
+  }
+}

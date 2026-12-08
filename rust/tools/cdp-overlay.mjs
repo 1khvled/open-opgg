@@ -1,0 +1,10 @@
+const list = await fetch('http://127.0.0.1:9222/json').then(r => r.json());
+const page = list.find(p => p.url.includes('overlay/index.html'));
+const ws = new WebSocket(page.webSocketDebuggerUrl);
+let id = 0; const pending = new Map();
+ws.addEventListener('message', (ev) => { const m = JSON.parse(ev.data); if (m.id && pending.has(m.id)) { pending.get(m.id)(m); pending.delete(m.id); } });
+const send = (method, params = {}) => new Promise((resolve) => { const n = ++id; pending.set(n, resolve); ws.send(JSON.stringify({ id: n, method, params })); });
+await new Promise((r, j) => { ws.addEventListener('open', r); ws.addEventListener('error', j); });
+const res = await send('Runtime.evaluate', { expression: "JSON.stringify({text:document.body.innerText.slice(0,500),html:document.body.innerHTML.slice(0,700),rect:(()=>{const e=document.querySelector('#root');if(!e)return null;const r=e.getBoundingClientRect();return [r.x,r.y,r.width,r.height]})()})", returnByValue: true });
+console.log(res.result.result.value);
+ws.close();

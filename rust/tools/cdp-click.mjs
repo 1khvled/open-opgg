@@ -1,0 +1,15 @@
+const list = await fetch('http://127.0.0.1:9222/json').then(r => r.json());
+const page = list.find(p => p.title === 'OP.GG') || list.find(p => p.url.includes('index.html'));
+const ws = new WebSocket(page.webSocketDebuggerUrl);
+let id = 0; const pending = new Map();
+ws.addEventListener('message', (ev) => { const m = JSON.parse(ev.data); if (m.id && pending.has(m.id)) { pending.get(m.id)(m); pending.delete(m.id); } });
+const send = (method, params = {}) => new Promise((resolve) => { const n = ++id; pending.set(n, resolve); ws.send(JSON.stringify({ id: n, method, params })); });
+await new Promise((r, j) => { ws.addEventListener('open', r); ws.addEventListener('error', j); });
+const x = Number(process.argv[2] || 233), y = Number(process.argv[3] || 376);
+await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+await send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 });
+await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 });
+await new Promise(r => setTimeout(r, 2500));
+const res = await send('Runtime.evaluate', { expression: "JSON.stringify({hash:location.hash, modal:!!document.querySelector('[class*=onboarding i], [class*=modal i]'), text:document.body.innerText.slice(0,160)})", returnByValue: true });
+console.log(JSON.stringify(res.result.result.value));
+ws.close();

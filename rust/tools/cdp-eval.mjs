@@ -1,0 +1,13 @@
+import { writeFileSync, readFileSync } from 'node:fs';
+const list = await fetch('http://127.0.0.1:9222/json').then(r => r.json());
+const page = list.find(p => p.title === 'OP.GG') || list.find(p => p.url.includes('index.html'));
+const ws = new WebSocket(page.webSocketDebuggerUrl);
+let id = 0; const pending = new Map();
+ws.addEventListener('message', (ev) => { const m = JSON.parse(ev.data); if (m.id && pending.has(m.id)) { pending.get(m.id)(m); pending.delete(m.id); } });
+const send = (method, params = {}) => new Promise((resolve) => { const n = ++id; pending.set(n, resolve); ws.send(JSON.stringify({ id: n, method, params })); });
+await new Promise((r, j) => { ws.addEventListener('open', r); ws.addEventListener('error', j); });
+let expr = process.argv[2] || 'document.title';
+if (expr.startsWith('@')) expr = readFileSync(expr.slice(1), 'utf8');
+const res = await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true });
+console.log(JSON.stringify(res.result && res.result.result ? res.result.result.value : res, null, 2));
+ws.close();

@@ -1,0 +1,1392 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod auto;
+mod champion;
+mod lcu;
+mod member;
+mod overlay;
+mod store;
+
+use champion::ChampionQuery;
+use lcu::Lcu;
+use serde_json::{json, Value};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+use tauri::{
+    menu::{Menu, MenuItem, PredefinedMenuItem},
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+    AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
+};
+use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
+use tauri_plugin_deep_link::DeepLinkExt;
+
+const APP_VERSION: &str = "3.4.4";
+const BROWSER_ARGS: &str =
+    "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required --disable-site-isolation-trials --disable-background-networking --disable-component-update --disable-breakpad --no-first-run --disable-sync --disable-extensions --js-flags=--max-old-space-size=256";
+
+pub(crate) fn browser_args() -> String {
+    std::env::var("OPEN_OPGG_BROWSER_ARGS").unwrap_or_else(|_| BROWSER_ARGS.to_string())
+}
+
+#[derive(Clone, serde::Serialize)]
+struct Geo {
+    ip: Option<String>,
+    country_code: String,
+    region: String,
+}
+
+impl Default for Geo {
+    fn default() -> Self {
+        Self {
+            ip: None,
+            country_code: "US".into(),
+            region: "na".into(),
+        }
+    }
+}
+
+struct AppState {
+    store: Mutex<store::Store>,
+    lcu: Mutex<Lcu>,
+    http: reqwest::Client,
+    last_champion: Mutex<Option<Value>>,
+    last_live_champion: Mutex<i64>,
+    last_overlay_phase: Mutex<String>,
+    last_champions_event: Mutex<Option<Value>>,
+    live_status: Mutex<Value>,
+    auto: Mutex<auto::AutoTracker>,
+    last_status: Mutex<String>,
+    member: member::CookieJar,
+    geo: Mutex<Geo>,
+    overlay_enabled: AtomicBool,
+    overlay_visible: AtomicBool,
+    started: Instant,
+}
+
+struct TrayHolder(Mutex<Option<tauri::tray::TrayIcon>>);
+
+impl AppState {
+    fn new() -> Self {
+        let http = reqwest::Client::builder()
+            .timeout(Duration::from_secs(12))
+            .user_agent("OP.GG Desktop App")
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new());
+        Self {
+            store: Mutex::new(store::Store::load()),
+            lcu: Mutex::new(Lcu::new()),
+            http,
+            last_champion: Mutex::new(None),
+            last_live_champion: Mutex::new(0),
+            last_overlay_phase: Mutex::new(String::new()),
+            last_champions_event: Mutex::new(None),
+            live_status: Mutex::new(json!({})),
+            auto: Mutex::new(auto::AutoTracker::new()),
+            last_status: Mutex::new(String::new()),
+            member: member::CookieJar::load(),
+            geo: Mutex::new(Geo::default()),
+            overlay_enabled: AtomicBool::new(false),
+            overlay_visible: AtomicBool::new(false),
+            started: Instant::now(),
+        }
+    }
+}
+
+fn region_for_country(country: &str) -> &'static str {
+    match country.to_uppercase().as_str() {
+        "KR" => "kr",
+        "JP" => "jp",
+        "CN" => "cn",
+        "TW" | "HK" | "MO" => "tw",
+        "BR" => "br",
+        "TR" => "tr",
+        "RU" => "ru",
+        "VN" => "vn",
+        "SG" | "MY" | "ID" | "PH" | "TH" => "sg",
+        "AU" | "NZ" => "oce",
+        "MX" => "lan",
+        "AR" | "CL" | "CO" | "PE" => "las",
+        "GB" | "DE" | "FR" | "ES" | "IT" | "PL" | "NL" | "BE" | "SE" | "NO" | "DK" | "FI"
+        | "IE" | "PT" | "AT" | "CH" | "CZ" | "GR" | "HU" | "RO" => "euw",
+        _ => "na",
+    }
+}
+
+fn status_map(state: &AppState) -> Value {
+    let store = state.store.lock().unwrap();
+    let geo = state.geo.lock().unwrap();
+    let lcu = state.lcu.lock().unwrap();
+    let locale = store.get_str("i18n").unwrap_or_else(|| "en".into());
+    let summoner = lcu.summoner.clone().unwrap_or(Value::Null);
+    let puuid = summoner
+        .get("puuid")
+        .cloned()
+        .unwrap_or(Value::Null);
+    let display_name = summoner
+        .get("gameName")
+        .cloned()
+        .or_else(|| summoner.get("displayName").cloned())
+        .unwrap_or(Value::Null);
+    let live = state.live_status.lock().unwrap().clone();
+
+    let mut map = json!({
+        "app.locale": locale,
+        "app.region": geo.region,
+        "app.version": APP_VERSION,
+        "app.remoteDraftStage": false,
+        "lol:config.region": geo.region,
+        "lol:config.region.webRegion": geo.region,
+        "lol:config.locale": locale,
+        "lol:config.background": false,
+        "lol:config.installed": true,
+        "lol:config.running": lcu.running,
+        "lol:config.phase": lcu.phase,
+        "lol:config.championId": lcu.champion_id,
+        "lol:config.position": lcu.position,
+        "lol:game.gameId": Value::Null,
+        "lol:game.phase": lcu.phase,
+        "lol:game.queueId": lcu.queue_id,
+        "lol:game.mapId": lcu.map_id,
+        "lol:game.summoner": summoner,
+        "lol:game.summoner.puuid": puuid,
+        "lol:game.summoner.displayName": display_name,
+        "member": Value::Null,
+        "valorant:valorant-phase": "None",
+    });
+    if let (Some(map), Some(live)) = (map.as_object_mut(), live.as_object()) {
+        for (key, value) in live {
+            map.insert(key.clone(), value.clone());
+        }
+    }
+    Value::Object(map.as_object().cloned().unwrap_or_default())
+}
+
+fn bootstrap_js(state: &AppState) -> String {
+    let store = state.store.lock().unwrap().all();
+    let geo = state.geo.lock().unwrap().clone();
+    let locale = state
+        .store
+        .lock()
+        .unwrap()
+        .get_str("i18n")
+        .unwrap_or_else(|| "en".into());
+    let summoner = state
+        .lcu
+        .lock()
+        .unwrap()
+        .summoner
+        .clone()
+        .unwrap_or(Value::Null);
+    let boot = json!({
+        "status": status_map(state),
+        "store": store,
+        "fileCache": {},
+        "geo": {
+            "countryCode": geo.country_code,
+            "region": geo.region,
+            "ip": geo.ip
+        },
+        "locale": locale,
+        "version": APP_VERSION,
+        "platform": "win32",
+        "summoner": summoner,
+        "member": Value::Null
+    });
+    format!(
+        "window.__OPGG_BOOTSTRAP__ = {};",
+        serde_json::to_string(&boot).unwrap_or_else(|_| "null".into())
+    )
+}
+
+#[cfg(windows)]
+fn trim_working_set() {
+    use std::collections::HashSet;
+    use sysinfo::{Pid, ProcessesToUpdate, System};
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::ProcessStatus::EmptyWorkingSet;
+    use windows::Win32::System::Threading::{
+        OpenProcess, SetProcessWorkingSetSize, PROCESS_QUERY_INFORMATION, PROCESS_SET_QUOTA,
+    };
+
+    let mut sys = System::new();
+    sys.refresh_processes(ProcessesToUpdate::All, true);
+    let root = Pid::from_u32(std::process::id());
+    let mut ids: HashSet<Pid> = HashSet::new();
+    ids.insert(root);
+    loop {
+        let mut changed = false;
+        for (pid, process) in sys.processes() {
+            if let Some(parent) = process.parent() {
+                if ids.contains(&parent) && !ids.contains(pid) {
+                    ids.insert(*pid);
+                    changed = true;
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+
+    for pid in ids {
+        let Ok(handle) = (unsafe {
+            OpenProcess(
+                PROCESS_QUERY_INFORMATION | PROCESS_SET_QUOTA,
+                false,
+                pid.as_u32(),
+            )
+        }) else {
+            continue;
+        };
+        unsafe {
+            let _ = EmptyWorkingSet(handle);
+            let _ = SetProcessWorkingSetSize(handle, usize::MAX, usize::MAX);
+            let _ = CloseHandle(handle);
+        }
+    }
+}
+
+#[cfg(windows)]
+fn set_webview_memory_target(window: &WebviewWindow, low: bool) {
+    let _ = window.with_webview(move |webview| {
+        use webview2_com::Microsoft::Web::WebView2::Win32::{
+            ICoreWebView2_19, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
+            COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
+        };
+        use windows_core::Interface;
+        let controller = webview.controller();
+        if let Ok(core) = controller.cast::<ICoreWebView2_19>() {
+            let level = if low {
+                COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
+            } else {
+                COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL
+            };
+            unsafe {
+                let _ = core.SetMemoryUsageTargetLevel(level);
+            }
+        }
+    });
+}
+
+#[cfg(windows)]
+fn park_offscreen(window: &WebviewWindow) {
+    // Test-only: keep the webview alive and paintable while nothing is visible
+    // on the user's desktop. Used by OPEN_OPGG_HEADLESS.
+    let _ = window.set_position(tauri::LogicalPosition::new(-10000.0, -10000.0));
+    let _ = window.show();
+}
+
+fn create_main_window(app: &AppHandle, state: &AppState) -> tauri::Result<WebviewWindow> {
+    let init = bootstrap_js(state);
+    let args = browser_args();
+    let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+        .title("OP.GG")
+        .inner_size(1280.0, 720.0)
+        .min_inner_size(1024.0, 640.0)
+        .maximized(false)
+        .decorations(false)
+        .resizable(true)
+        .visible(false)
+        .initialization_script(init)
+        .additional_browser_args(&args)
+        .build()?;
+    if std::env::var("OPEN_OPGG_HEADLESS").is_err() {
+        let _ = window.show();
+    } else {
+        #[cfg(windows)]
+        park_offscreen(&window);
+    }
+    #[cfg(windows)]
+    {
+        // LOW memory target is opt-in: on this renderer it raised idle CPU, so
+        // the default is Chromium's normal target plus the idle trim below.
+        if std::env::var("OPEN_OPGG_MEMORY_LOW").is_ok() {
+            set_webview_memory_target(&window, true);
+        }
+    }
+    Ok(window)
+}
+
+fn create_overlay_window(app: &AppHandle, state: &AppState) -> tauri::Result<WebviewWindow> {
+    let init = bootstrap_js(state);
+    let args = browser_args();
+    let window = WebviewWindowBuilder::new(app, "overlay", WebviewUrl::App("overlay/index.html".into()))
+        .title("OP.GG Overlay")
+        .inner_size(620.0, 430.0)
+        .min_inner_size(320.0, 220.0)
+        .decorations(false)
+        .transparent(true)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .resizable(true)
+        .visible(false)
+        .initialization_script(init)
+        .additional_browser_args(&args)
+        .build()?;
+    let _ = window.set_ignore_cursor_events(true);
+    append_log(&format!(
+        "create_overlay built label={} windows={:?}",
+        window.label(),
+        app.webview_windows().keys().cloned().collect::<Vec<_>>()
+    ));
+    Ok(window)
+}
+
+fn replay_overlay_state(app: &AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(1400)).await;
+        let state = app.state::<AppState>();
+        let event = state.last_champions_event.lock().unwrap().clone();
+        if let Some(event) = event {
+            let _ = app.emit(
+                "opgg-push",
+                json!({ "channel": "champions", "data": event }),
+            );
+        }
+        let phase = state.lcu.lock().unwrap().phase.clone();
+        if phase == "ChampSelect" || phase == "InProgress" {
+            let _ = app.emit(
+                "opgg-push",
+                json!({ "channel": "overlay-page", "data": "/lol" }),
+            );
+        }
+    });
+}
+
+fn show_overlay(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("overlay") {
+        if std::env::var("OPEN_OPGG_HEADLESS").is_ok() {
+            #[cfg(windows)]
+            park_offscreen(&window);
+        } else {
+            let _ = window.center();
+            let _ = window.show();
+        }
+        if let Some(state) = app.try_state::<AppState>() {
+            state.overlay_visible.store(true, Ordering::Relaxed);
+        }
+        replay_overlay_state(app);
+        return;
+    }
+
+    let Some(state) = app.try_state::<AppState>() else { return; };
+    match create_overlay_window(app, &state) {
+        Ok(window) => {
+            append_log("overlay create ok");
+            if std::env::var("OPEN_OPGG_HEADLESS").is_ok() {
+                #[cfg(windows)]
+                park_offscreen(&window);
+            } else {
+                let _ = window.center();
+                let _ = window.show();
+            }
+            state.overlay_visible.store(true, Ordering::Relaxed);
+            replay_overlay_state(app);
+        }
+        Err(error) => append_log(&format!("overlay create failed: {}", error)),
+    }
+}
+
+fn hide_overlay(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("overlay") {
+        let _ = window.close();
+    }
+    if let Some(state) = app.try_state::<AppState>() {
+        state.overlay_visible.store(false, Ordering::Relaxed);
+    }
+}
+
+fn set_overlay_enabled(app: &AppHandle, enabled: bool) {
+    // Enabling the service does not create/show the overlay; the hotkey or an
+    // in-game state transition does. This keeps the lazy-memory win on boot.
+    if let Some(state) = app.try_state::<AppState>() {
+        state.overlay_enabled.store(enabled, Ordering::Relaxed);
+    }
+    if !enabled {
+        hide_overlay(app);
+    }
+}
+
+fn toggle_overlay(app: &AppHandle) {
+    let visible = app
+        .try_state::<AppState>()
+        .map(|state| state.overlay_visible.load(Ordering::Relaxed))
+        .unwrap_or(false);
+    if visible {
+        hide_overlay(app);
+    } else {
+        show_overlay(app);
+    }
+}
+
+fn set_overlay_ignore(app: &AppHandle, ignore: bool) {
+    if let Some(window) = app.get_webview_window("overlay") {
+        let _ = window.set_ignore_cursor_events(ignore);
+    }
+}
+
+fn create_tray(app: &AppHandle) -> tauri::Result<()> {
+    let open = MenuItem::with_id(app, "open", "Open OP.GG", true, None::<&str>)?;
+    let overlay = MenuItem::with_id(app, "overlay", "Toggle overlay", true, None::<&str>)?;
+    let settings = MenuItem::with_id(app, "settings", "Settings", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
+    let separator = PredefinedMenuItem::separator(app)?;
+    let menu = Menu::with_items(app, &[&open, &overlay, &settings, &separator, &quit])?;
+
+    let mut builder = TrayIconBuilder::new()
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, event| match event.id().as_ref() {
+            "open" => {
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.show();
+                    let _ = window.unminimize();
+                    let _ = window.set_focus();
+                }
+            }
+            "overlay" => toggle_overlay(app),
+            "settings" => {
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.show();
+                    let _ = window.set_focus();
+                    let _ = window.eval(
+                        "window.dispatchEvent(new CustomEvent('opgg:navigate', { detail: '/lol/settings' }))",
+                    );
+                }
+            }
+            "quit" => app.exit(0),
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                let app = tray.app_handle();
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.unminimize();
+                    let _ = window.show();
+                    let _ = window.set_focus();
+                }
+            }
+        });
+
+    if let Some(icon) = app.default_window_icon() {
+        builder = builder.icon(icon.clone());
+    }
+    let tray = builder.build(app)?;
+    app.manage(TrayHolder(Mutex::new(Some(tray))));
+    Ok(())
+}
+
+fn register_shortcuts(app: &AppHandle) -> tauri::Result<()> {
+    let _ = app
+        .global_shortcut()
+        .register(Shortcut::new(Some(Modifiers::CONTROL), Code::KeyG));
+    let _ = app
+        .global_shortcut()
+        .register(Shortcut::new(Some(Modifiers::CONTROL | Modifiers::SHIFT), Code::KeyO));
+    let _ = app
+        .global_shortcut()
+        .register(Shortcut::new(Some(Modifiers::SHIFT), Code::Tab));
+    Ok(())
+}
+
+async fn detect_geo(app: AppHandle) {
+    let state = app.state::<AppState>();
+    let url = "https://geo-internal.op.gg/api/current-ip";
+    let result = state
+        .http
+        .get(url)
+        .header("Accept", "application/json")
+        .send()
+        .await;
+    if let Ok(response) = result {
+        if let Ok(body) = response.json::<Value>().await {
+            let country = body
+                .get("countryCode")
+                .and_then(|v| v.as_str())
+                .unwrap_or("US")
+                .to_uppercase();
+            let ip = body.get("ip").and_then(|v| v.as_str()).map(|s| s.to_string());
+            let region = region_for_country(&country).to_string();
+            {
+                let mut geo = state.geo.lock().unwrap();
+                geo.country_code = country;
+                geo.region = region;
+                geo.ip = ip;
+            }
+            let status = status_map(&state);
+            let _ = app.emit("opgg-push", json!({ "channel": "__status", "data": status }));
+        }
+    }
+}
+
+async fn poll_lcu(app: AppHandle) {
+    loop {
+        let state = app.state::<AppState>();
+        let mut snapshot = { state.lcu.lock().unwrap().clone() };
+        let was_running = snapshot.running;
+        let ok = snapshot.refresh().await;
+
+        {
+            let mut lcu = state.lcu.lock().unwrap();
+            lcu.lock = snapshot.lock.clone();
+            lcu.running = snapshot.running;
+            lcu.summoner = snapshot.summoner.clone();
+            lcu.phase = snapshot.phase.clone();
+            lcu.champion_id = snapshot.champion_id;
+            lcu.queue_id = snapshot.queue_id;
+            lcu.map_id = snapshot.map_id.clone();
+            lcu.position = snapshot.position.clone();
+            lcu.solo_rank = snapshot.solo_rank.clone();
+            lcu.last_ready_check = snapshot.last_ready_check.clone();
+            lcu.last_discovery = snapshot.last_discovery;
+        }
+
+        let status = status_map(&state);
+        let status_text = serde_json::to_string(&status).unwrap_or_default();
+        let should_emit = {
+            let mut last = state.last_status.lock().unwrap();
+            if *last != status_text {
+                *last = status_text;
+                true
+            } else {
+                false
+            }
+        };
+        if should_emit {
+            let _ = app.emit("opgg-push", json!({ "channel": "__status", "data": status }));
+        }
+
+        if !ok && was_running {
+            let _ = app.emit("opgg-push", json!({ "channel": "lcu-disconnected", "data": {} }));
+        }
+
+        if snapshot.running {
+            let phase_changed = {
+                let mut last = state.last_overlay_phase.lock().unwrap();
+                let interesting = snapshot.phase == "ChampSelect" || snapshot.phase == "InProgress";
+                if interesting && *last != snapshot.phase {
+                    *last = snapshot.phase.clone();
+                    true
+                } else {
+                    false
+                }
+            };
+            if phase_changed {
+                let _ = app.emit(
+                    "opgg-push",
+                    json!({ "channel": "overlay-page", "data": "/lol" }),
+                );
+            }
+
+            let champion_id = snapshot.champion_id;
+            if champion_id <= 0 {
+                *state.last_live_champion.lock().unwrap() = 0;
+            } else {
+                let should_broadcast = {
+                    let mut last = state.last_live_champion.lock().unwrap();
+                    if *last != champion_id {
+                        *last = champion_id;
+                        true
+                    } else {
+                        false
+                    }
+                };
+                if should_broadcast {
+                    let lane = match snapshot.position.to_uppercase().as_str() {
+                        "TOP" => "top",
+                        "JUNGLE" => "jungle",
+                        "MIDDLE" | "MID" => "mid",
+                        "BOTTOM" | "ADC" => "adc",
+                        "UTILITY" | "SUPPORT" => "support",
+                        _ => "mid",
+                    }
+                    .to_string();
+                    let region = state.geo.lock().unwrap().region.to_uppercase();
+                    let query = ChampionQuery {
+                        lane: lane.clone(),
+                        champion_id,
+                        queue_id: snapshot.queue_id.max(420),
+                        is_live: true,
+                        region,
+                        tier: "emerald_plus".into(),
+                        target_champion: -1,
+                        version: String::new(),
+                        role: String::new(),
+                    };
+                    let map_id = snapshot.map_id.clone();
+                    if let Ok(payload) = champion::fetch(&state.http, &query, &map_id).await {
+                        *state.last_champion.lock().unwrap() =
+                            Some(payload.get("data").cloned().unwrap_or(Value::Null));
+                        let event = json!({
+                            "queueId": snapshot.queue_id,
+                            "data": payload.get("data").cloned().unwrap_or(Value::Null),
+                            "tips": payload.get("tips").cloned().unwrap_or(Value::Null),
+                            "lane": lane,
+                            "liveOP": Value::Null,
+                            "assignedPosition": snapshot.position,
+                            "mapId": snapshot.map_id,
+                        });
+                        *state.last_champions_event.lock().unwrap() = Some(event.clone());
+                        let _ = app.emit(
+                            "opgg-push",
+                            json!({ "channel": "champions", "data": event }),
+                        );
+                    }
+                }
+            }
+        }
+
+        if snapshot.running {
+            let settings = { auto::AutoSettings::from_store(&state.store.lock().unwrap()) };
+            let data = {
+                state
+                    .last_champion
+                    .lock()
+                    .unwrap()
+                    .clone()
+                    .unwrap_or(Value::Null)
+            };
+
+            if snapshot.phase == "ChampSelect" && snapshot.champion_id > 0 {
+                let plan = {
+                    state.auto.lock().unwrap().should_fire(
+                        &settings,
+                        snapshot.champion_id,
+                        snapshot.queue_id,
+                        &data,
+                    )
+                };
+                if plan.runes {
+                    if let Err(error) = auto::apply_runes(&snapshot, &data).await {
+                        eprintln!("[auto] runes: {}", error);
+                    }
+                }
+                if plan.spells {
+                    if let Err(error) = auto::apply_spells_with(&snapshot, &data, &settings).await {
+                        eprintln!("[auto] spells: {}", error);
+                    }
+                }
+                if plan.items {
+                    if let Some(summoner_id) = auto::summoner_id(&snapshot.summoner) {
+                        let name = auto::champion_name(&snapshot, snapshot.champion_id).await;
+                        if let Err(error) =
+                            auto::apply_items(&snapshot, &data, summoner_id, &name).await
+                        {
+                            eprintln!("[auto] items: {}", error);
+                        }
+                    }
+                }
+            } else {
+                state.auto.lock().unwrap().reset();
+            }
+
+            if let Err(error) = auto::maybe_auto_accept(&snapshot, &settings).await {
+                eprintln!("[auto] accept: {}", error);
+            }
+        }
+
+        if snapshot.phase == "InProgress" {
+            let client = { state.lcu.lock().unwrap().client.clone() };
+            if let Ok(response) = client
+                .get("https://127.0.0.1:2999/liveclientdata/allgamedata")
+                .send()
+                .await
+            {
+                if let Ok(value) = response.json::<Value>().await {
+                    let live = json!({
+                        "game:live:player_list": value.get("allPlayers").cloned().unwrap_or(json!([])),
+                        "game:live:active_player": value.get("activePlayer").cloned().unwrap_or(Value::Null),
+                        "game:live:event_data": value.pointer("/events/Events").cloned().unwrap_or(json!([])),
+                        "game:live:stats": value.pointer("/activePlayer/championStats").cloned().unwrap_or(Value::Null),
+                        "game:live:summoners": value.pointer("/activePlayer/summonerSpells").cloned().unwrap_or(Value::Null),
+                        "game:live:ingame": true,
+                        "game:phase:loading": false,
+                    });
+                    *state.live_status.lock().unwrap() = live;
+                }
+            }
+        } else {
+            *state.live_status.lock().unwrap() = json!({
+                "game:live:ingame": false,
+                "game:phase:loading": snapshot.phase == "GameStart",
+            });
+        }
+
+        let delay = if ok { 1000 } else { 3000 };
+        tokio::time::sleep(Duration::from_millis(delay)).await;
+    }
+}
+
+fn arg_at(args: &[Value], index: usize) -> Option<Value> {
+    args.get(index).cloned()
+}
+
+fn arg_str(args: &[Value], index: usize) -> Option<String> {
+    args.get(index)
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string())
+}
+
+fn append_log(line: &str) {
+    let dir = dirs::config_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("open-opgg")
+        .join("logs");
+    let _ = std::fs::create_dir_all(&dir);
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join("overlay.log"))
+    {
+        use std::io::Write;
+        let _ = writeln!(file, "{} {}", chrono::Utc::now().to_rfc3339(), line);
+    }
+}
+
+fn log_renderer(payload: &Value) {
+    let dir = dirs::config_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("open-opgg")
+        .join("logs");
+    let _ = std::fs::create_dir_all(&dir);
+    let line = format!(
+        "{} {}\n",
+        chrono::Utc::now().to_rfc3339(),
+        serde_json::to_string(payload).unwrap_or_default()
+    );
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join("renderer.log"))
+    {
+        use std::io::Write;
+        let _ = file.write_all(line.as_bytes());
+    }
+}
+
+#[tauri::command]
+async fn opgg_invoke(
+    app: AppHandle,
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    channel: String,
+    args: Vec<Value>,
+) -> Result<Value, String> {
+    match channel.as_str() {
+        "call-lcu" => {
+            let spec = arg_at(&args, 0).unwrap_or(Value::Null);
+            let lcu = { state.lcu.lock().unwrap().clone() };
+            lcu.call(&spec).await.map(Value::String)
+        }
+        "current-summoner" => {
+            let lcu = { state.lcu.lock().unwrap().clone() };
+            lcu.get_json("/lol-summoner/v1/current-summoner").await
+        }
+        "is-lol-running" => {
+            let running = state.lcu.lock().unwrap().running;
+            Ok(json!(running))
+        }
+        "get-champion-data" => {
+            let query = ChampionQuery::from_args(&args);
+            let map_id = state.lcu.lock().unwrap().map_id.clone();
+            let data = champion::fetch(&state.http, &query, &map_id).await?;
+            *state.last_champion.lock().unwrap() =
+                Some(data.get("data").cloned().unwrap_or(Value::Null));
+            Ok(data)
+        }
+        "get-perk-page" => {
+            let spec = arg_at(&args, 0).unwrap_or(Value::Null);
+            let index = spec.get("page").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+            let last = state.last_champion.lock().unwrap().clone();
+            Ok(last
+                .and_then(|data| champion::perk_page(&data, index))
+                .unwrap_or(Value::Null))
+        }
+        "champion-recommendation" => Ok(json!({ "mostChampion": { "champion_stats": [] } })),
+        "lol:set-auto-setting" => {
+            let key = arg_str(&args, 0).unwrap_or_default();
+            let value = arg_at(&args, 1).unwrap_or(Value::Bool(false));
+            let path = match key.as_str() {
+                "autorune" => "lol.autoSettings.autorune",
+                "autoitem" => "lol.autoSettings.autoitem",
+                "isSpell" => "lol.autoSettings.isSpell",
+                "autoaccept" => "lol.autoSettings.autoaccept",
+                "spell" => "lol.autoSettings.spellLocation",
+                _ => "lol.autoSettings.unknown",
+            };
+            state.store.lock().unwrap().set(path.to_string(), value);
+            Ok(json!(true))
+        }
+        "game:current-gameflow" => {
+            let lcu = { state.lcu.lock().unwrap().clone() };
+            lcu.get_json("/lol-gameflow/v1/gameflow-phase").await
+        }
+        "game:end-of-game-stats" => {
+            let lcu = { state.lcu.lock().unwrap().clone() };
+            lcu.get_json("/lol-end-of-game/v1/eog-stats-block").await
+        }
+        "game:quick-play-metadata" => Ok(Value::Null),
+        "game:perk-pages" => Ok(json!([])),
+        "game:apply-perk-pages" => {
+            let pages = arg_at(&args, 0).unwrap_or(json!([]));
+            let lcu = { state.lcu.lock().unwrap().clone() };
+            lcu.apply_perk_pages(&pages).await
+        }
+        "game:summoner-by-ids" => Ok(json!([])),
+        "update-champion-lane" => {
+            let args_copy = args.clone();
+            let app_copy = app.clone();
+            tauri::async_runtime::spawn(async move {
+                let state = app_copy.state::<AppState>();
+                let query = ChampionQuery::from_args(&args_copy);
+                let map_id = state.lcu.lock().unwrap().map_id.clone();
+                if let Ok(data) = champion::fetch(&state.http, &query, &map_id).await {
+                    *state.last_champion.lock().unwrap() =
+                        Some(data.get("data").cloned().unwrap_or(Value::Null));
+                }
+            });
+            Ok(Value::Null)
+        }
+        "mypage-career" => Ok(Value::Null),
+        "lol-friends" => {
+            let lcu = { state.lcu.lock().unwrap().clone() };
+            lcu.get_json("/lol-chat/v1/friends").await
+        }
+        "lol-add-friend" => {
+            let body = arg_at(&args, 0).unwrap_or(json!({}));
+            let lcu = { state.lcu.lock().unwrap().clone() };
+            lcu.request("POST", "/lol-chat/v1/friends", Some(&body))
+                .await
+                .map(Value::String)
+        }
+        "lol-invite-player" => {
+            let body = arg_at(&args, 0).unwrap_or(json!([]));
+            let lcu = { state.lcu.lock().unwrap().clone() };
+            lcu.request("POST", "/lol-lobby/v2/lobby/invitations", Some(&body))
+                .await
+                .map(Value::String)
+        }
+        "lol-collections" => Ok(json!({})),
+        "games.status" => Ok(json!({})),
+        "online-status" => Ok(json!(true)),
+        "lol:remote-draft:set-enabled" => {
+            let enabled = arg_at(&args, 0).and_then(|v| v.as_bool()).unwrap_or(false);
+            state
+                .store
+                .lock()
+                .unwrap()
+                .set("lol.remoteDraftEnabled".into(), json!(enabled));
+            Ok(json!(true))
+        }
+        "remove-item-set" => {
+            let summoner = { state.lcu.lock().unwrap().summoner.clone() };
+            if let Some(summoner) = summoner {
+                if let Some(summoner_id) = auto::summoner_id(&Some(summoner)) {
+                    let lcu = { state.lcu.lock().unwrap().clone() };
+                    let path = format!("/lol-item-sets/v1/item-sets/{}/sets", summoner_id);
+                    if let Ok(text) = lcu.request("GET", &path, None).await {
+                        if let Ok(mut value) = serde_json::from_str::<Value>(&text) {
+                            if let Some(sets) = value.get_mut("itemSets").and_then(|v| v.as_array_mut()) {
+                                sets.retain(|set| {
+                                    !set
+                                        .get("title")
+                                        .and_then(|v| v.as_str())
+                                        .map(|t| t.starts_with("OP.GG"))
+                                        .unwrap_or(false)
+                                });
+                            }
+                            let _ = lcu.request("PUT", &path, Some(&value)).await;
+                        }
+                    }
+                }
+            }
+            Ok(json!(true))
+        }
+        "member:login" => {
+            let app_copy = app.clone();
+            let (tx, rx) = std::sync::mpsc::channel();
+            app.run_on_main_thread(move || {
+                let result = member::open_login_window(&app_copy)
+                    .map(|_| ())
+                    .map_err(|error| error.to_string());
+                let _ = tx.send(result);
+            })
+            .map_err(|error| error.to_string())?;
+            match rx.recv_timeout(Duration::from_secs(15)) {
+                Ok(Ok(())) => Ok(json!(true)),
+                Ok(Err(error)) => Err(error),
+                Err(error) => Err(format!("login window timeout: {}", error)),
+            }
+        }
+        "member:me" => member::me(&state.http, &state.member).await,
+        "member:trial" => member::trial_status(&state.http, &state.member).await,
+        "member:sync-cookies" => match app.get_webview_window(member::LOGIN_WINDOW_LABEL) {
+            Some(login) => member::sync_cookies(&login, &state.member).await,
+            None => Ok(json!({ "ok": false, "reason": "no_login_window" })),
+        },
+        "member:logout" => member::logout(&state.member).await,
+        "get-region-league" => Ok(json!(state.geo.lock().unwrap().region)),
+        "overlay:get-status" => Ok(json!({
+            "enabled": state.overlay_enabled.load(Ordering::Relaxed),
+            "visible": state.overlay_visible.load(Ordering::Relaxed)
+        })),
+        "overlay:toggle" => {
+            toggle_overlay(&app);
+            Ok(json!(true))
+        }
+        "overlay:set-ignore" => {
+            let mut ignore = true;
+            if let Some(value) = args.first() {
+                ignore = value
+                    .get("ignore")
+                    .and_then(|v| v.as_bool())
+                    .or_else(|| value.as_bool())
+                    .unwrap_or(true);
+            }
+            set_overlay_ignore(&app, ignore);
+            Ok(json!(true))
+        }
+        "overlay:set-enabled" => {
+            let enabled = arg_at(&args, 0)
+                .and_then(|v| {
+                    v.get("enabled")
+                        .and_then(|x| x.as_bool())
+                        .or_else(|| v.as_bool())
+                })
+                .unwrap_or(false);
+            set_overlay_enabled(&app, enabled);
+            Ok(json!(true))
+        }
+        "overlay:dock-to-league" => {
+            let anchor = arg_at(&args, 0)
+                .and_then(|v| {
+                    v.get("anchor")
+                        .and_then(|a| a.as_str())
+                        .map(|s| s.to_string())
+                })
+                .unwrap_or_else(|| "right".to_string());
+            match app.get_webview_window("overlay") {
+                Some(overlay) => {
+                    let (x, y, width, height) = overlay::dock_overlay(&overlay, &anchor)?;
+                    Ok(json!({ "x": x, "y": y, "width": width, "height": height }))
+                }
+                None => Err("overlay window has not been created".into()),
+            }
+        }
+        "overlay:get-bounds" => match app.get_webview_window("overlay") {
+            Some(overlay) => {
+                let scale = overlay.scale_factor().unwrap_or(1.0);
+                let origin = overlay
+                    .outer_position()
+                    .map_err(|e| e.to_string())?
+                    .to_logical::<f64>(scale);
+                let extent = overlay
+                    .inner_size()
+                    .map_err(|e| e.to_string())?
+                    .to_logical::<f64>(scale);
+                Ok(json!({
+                    "x": origin.x,
+                    "y": origin.y,
+                    "width": extent.width,
+                    "height": extent.height,
+                    "scale": scale,
+                    "leagueForeground": overlay::is_league_foreground(),
+                    "leagueRunning": overlay::find_league_window().is_some(),
+                }))
+            }
+            None => Ok(Value::Null),
+        },
+        "overlay-reset" => {
+            if let Some(overlay) = app.get_webview_window("overlay") {
+                overlay::reset_overlay(&overlay)?;
+            }
+            Ok(json!(true))
+        }
+        "set-overlay-bounds" => {
+            if let (Some(x), Some(y), Some(w), Some(h)) = (
+                arg_at(&args, 0).and_then(|v| v.get("x").and_then(|x| x.as_f64())),
+                arg_at(&args, 0).and_then(|v| v.get("y").and_then(|x| x.as_f64())),
+                arg_at(&args, 0).and_then(|v| v.get("width").and_then(|x| x.as_f64())),
+                arg_at(&args, 0).and_then(|v| v.get("height").and_then(|x| x.as_f64())),
+            ) {
+                if let Some(overlay) = app.get_webview_window("overlay") {
+                    let _ = overlay.set_position(tauri::LogicalPosition::new(x, y));
+                    let _ = overlay.set_size(tauri::LogicalSize::new(w, h));
+                }
+            }
+            Ok(json!(true))
+        }
+        "set-hotkeys" => {
+            let payload = arg_at(&args, 0).unwrap_or(Value::Null);
+            state
+                .store
+                .lock()
+                .unwrap()
+                .set("overlay_hotkeys".into(), payload);
+            Ok(json!(true))
+        }
+        "setHeight" => {
+            if let Some(height) = arg_at(&args, 0).and_then(|v| v.as_f64()) {
+                if height > 200.0 {
+                    let _ = window.set_size(tauri::LogicalSize::new(1280.0, height.min(720.0)));
+                }
+            }
+            Ok(json!(true))
+        }
+        "app-cache:size" => Ok(json!(0)),
+        "app-cache:clear" => Ok(json!(true)),
+        "app:open-external" => {
+            if let Some(url) = arg_at(&args, 0).and_then(|v| {
+                v.get("url")
+                    .and_then(|x| x.as_str())
+                    .map(|s| s.to_string())
+                    .or_else(|| v.as_str().map(|s| s.to_string()))
+            }) {
+                if url.starts_with("http://") || url.starts_with("https://") {
+                    let _ = open::that(url);
+                }
+            }
+            Ok(json!(true))
+        }
+        "http-proxy" => {
+            let spec = arg_at(&args, 0).unwrap_or(Value::Null);
+            let url = spec
+                .get("url")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| "http-proxy needs a url".to_string())?;
+            let allowed = (url.starts_with("https://desktop-api.op.gg/")
+                || url.starts_with("https://desktop.op.gg/"))
+                && !url.contains("/event/")
+                && !url.contains("/tracking");
+            if !allowed {
+                return Err("http-proxy blocked url".to_string());
+            }
+            let method = spec
+                .get("method")
+                .and_then(|v| v.as_str())
+                .unwrap_or("GET")
+                .to_uppercase();
+            let body = spec.get("body").filter(|v| !v.is_null());
+            let request = reqwest::Method::from_bytes(method.as_bytes())
+                .map_err(|e| e.to_string())?;
+            let mut req = state
+                .http
+                .request(request, url)
+                .header("User-Agent", "OP.GG Desktop App")
+                .header("Accept", "application/json");
+            if let Some(value) = body {
+                if let Some(text) = value.as_str() {
+                    req = req
+                        .header("Content-Type", "application/json")
+                        .body(text.to_string());
+                } else {
+                    req = req.json(value);
+                }
+            }
+            let response = req.send().await.map_err(|e| e.to_string())?;
+            let status = response.status().as_u16();
+            let content_type = response
+                .headers()
+                .get("content-type")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("application/json")
+                .to_string();
+            let text = response.text().await.map_err(|e| e.to_string())?;
+            Ok(json!({ "status": status, "body": text, "contentType": content_type }))
+        }
+        "system-info:summary" => Ok(json!({
+            "os": std::env::consts::OS,
+            "arch": std::env::consts::ARCH,
+            "platform": "win32",
+            "locale": state.store.lock().unwrap().get_str("i18n").unwrap_or_else(|| "en".into()),
+        })),
+        "app:update:check" | "app:update:manual" => {
+            member::update_check(&state.http, APP_VERSION).await
+        }
+        "recorder:get-save-dir" => Ok(json!("")),
+        "recorder:list-videos" => Ok(json!([])),
+        "recorder:get-latest-video" => Ok(Value::Null),
+        "recorder:get-target-source" => Ok(Value::Null),
+        _ => Ok(Value::Null),
+    }
+}
+
+#[tauri::command]
+fn opgg_send(
+    app: AppHandle,
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    channel: String,
+    payload: Value,
+) -> Result<(), String> {
+    match channel.as_str() {
+        "window-minimize" => {
+            let _ = window.minimize();
+        }
+        "window-close" => {
+            let _ = window.hide();
+        }
+        "app-restart" => {
+            app.restart();
+        }
+        "default-window" => {
+            let _ = window.show();
+            let _ = window.set_focus();
+        }
+        "setHeight" => {
+            if let Some(height) = payload.as_f64() {
+                if height > 200.0 {
+                    let _ = window.set_size(tauri::LogicalSize::new(1280.0, height.min(720.0)));
+                }
+            }
+        }
+        "app:open-external" => {
+            if let Some(url) = payload
+                .get("url")
+                .and_then(|v| v.as_str())
+                .or_else(|| payload.as_str())
+            {
+                if url.starts_with("http://") || url.starts_with("https://") {
+                    let _ = open::that(url);
+                }
+            }
+        }
+        "store:set" => {
+            if let (Some(key), Some(value)) = (
+                payload.get("key").and_then(|v| v.as_str()),
+                payload.get("value"),
+            ) {
+                state.store.lock().unwrap().set(key.to_string(), value.clone());
+            }
+        }
+        "store:remove" => {
+            if let Some(key) = payload.get("key").and_then(|v| v.as_str()) {
+                state.store.lock().unwrap().remove(key);
+            }
+        }
+        "file-cache:set" => {
+            if let (Some(key), Some(value)) = (
+                payload.get("key").and_then(|v| v.as_str()),
+                payload.get("value"),
+            ) {
+                let mut store = state.store.lock().unwrap();
+                store.set(format!("fileCache.{}", key), value.clone());
+            }
+        }
+        "file-cache:remove" => {
+            if let Some(key) = payload.get("key").and_then(|v| v.as_str()) {
+                state
+                    .store
+                    .lock()
+                    .unwrap()
+                    .remove(&format!("fileCache.{}", key));
+            }
+        }
+        "i18n-changed" => {
+            if let Some(locale) = payload.as_str() {
+                state
+                    .store
+                    .lock()
+                    .unwrap()
+                    .set("i18n".into(), json!(locale));
+            }
+        }
+        "app-log:write" => log_renderer(&payload),
+        "overlay:set-enabled" => {
+            let enabled = payload
+                .get("enabled")
+                .and_then(|v| v.as_bool())
+                .or_else(|| payload.as_bool())
+                .unwrap_or(false);
+            set_overlay_enabled(&app, enabled);
+        }
+        "game:update-perk-pages" | "game:update-perk-page" | "update-perk-page" | "update-perk-pages" => {
+            let index = payload
+                .get("page")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0) as usize;
+            let last = state.last_champion.lock().unwrap().clone();
+            if let Some(page) = last.and_then(|data| champion::perk_page(&data, index)) {
+                let pages = json!([page]);
+                let lcu = { state.lcu.lock().unwrap().clone() };
+                tauri::async_runtime::spawn(async move {
+                    let _ = lcu.apply_perk_pages(&pages).await;
+                });
+            }
+        }
+        "update-champion-lane" => {
+            let app_copy = app.clone();
+            tauri::async_runtime::spawn(async move {
+                let state = app_copy.state::<AppState>();
+                let values = payload.as_array().cloned().unwrap_or_default();
+                let query = ChampionQuery::from_args(&values);
+                let map_id = state.lcu.lock().unwrap().map_id.clone();
+                if let Ok(data) = champion::fetch(&state.http, &query, &map_id).await {
+                    *state.last_champion.lock().unwrap() =
+                        Some(data.get("data").cloned().unwrap_or(Value::Null));
+                }
+            });
+        }
+        "set-perk-page" => {
+            let pages = json!([payload]);
+            let lcu = { state.lcu.lock().unwrap().clone() };
+            tauri::async_runtime::spawn(async move {
+                let _ = lcu.apply_perk_pages(&pages).await;
+            });
+        }
+        "spell" | "update-spell-set" => {
+            let last = state.last_champion.lock().unwrap().clone();
+            if let Some(spells) = last.and_then(|data| champion::best_spells(&data)) {
+                let lcu = { state.lcu.lock().unwrap().clone() };
+                tauri::async_runtime::spawn(async move {
+                    let _ = lcu.apply_spells(spells.0, spells.1).await;
+                });
+            }
+        }
+        "lol-champion-refresh" | "reloadIngameData" => {}
+        "status:export" => {
+            let status = status_map(&state);
+            let dir = dirs::config_dir()
+                .unwrap_or_else(|| PathBuf::from("."))
+                .join("open-opgg");
+            let _ = std::fs::create_dir_all(&dir);
+            let _ = std::fs::write(
+                dir.join("status.json"),
+                serde_json::to_vec_pretty(&status).unwrap_or_default(),
+            );
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+fn main() {
+    let shortcut_plugin = tauri_plugin_global_shortcut::Builder::new()
+        .with_handler(|app, shortcut, event| {
+            if event.state() != ShortcutState::Pressed {
+                return;
+            }
+            if shortcut.matches(Modifiers::CONTROL, Code::KeyG)
+                || shortcut.matches(Modifiers::CONTROL | Modifiers::SHIFT, Code::KeyO)
+            {
+                toggle_overlay(app);
+            } else if shortcut.matches(Modifiers::SHIFT, Code::Tab) {
+                set_overlay_ignore(app, true);
+            }
+        })
+        .build();
+
+    tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.show();
+                let _ = window.unminimize();
+                let _ = window.set_focus();
+            }
+            for arg in argv {
+                if arg.starts_with("opgg://") {
+                    handle_deep_link(app, &arg);
+                }
+            }
+        }))
+        .plugin(tauri_plugin_deep_link::init())
+        .plugin(shortcut_plugin)
+        .invoke_handler(tauri::generate_handler![opgg_invoke, opgg_send])
+        .setup(|app| {
+            let state = AppState::new();
+            app.manage(state);
+
+            {
+                let state = app.state::<AppState>();
+                create_main_window(app.handle(), &state)?;
+            }
+
+            create_tray(app.handle())?;
+            register_shortcuts(app.handle())?;
+
+            if let Err(error) = app.deep_link().register("opgg") {
+                eprintln!("deep link registration: {}", error);
+            }
+            let handle = app.handle().clone();
+            app.deep_link().on_open_url(move |event| {
+                for url in event.urls() {
+                    handle_deep_link(&handle, url.as_str());
+                }
+            });
+
+            if std::env::var("OPEN_OPGG_OVERLAY_AUTOSTART").is_ok() {
+                let handle = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(Duration::from_millis(1400)).await;
+                    let state = handle.state::<AppState>();
+                    match create_overlay_window(&handle, &state) {
+                        Ok(overlay) => {
+                            #[cfg(windows)]
+                            park_offscreen(&overlay);
+                            state.overlay_visible.store(true, Ordering::Relaxed);
+                        }
+                        Err(error) => append_log(&format!("overlay autostart failed: {}", error)),
+                    }
+                });
+            }
+
+            let handle = app.handle().clone();
+            tauri::async_runtime::spawn(poll_lcu(handle));
+
+            let handle = app.handle().clone();
+            tauri::async_runtime::spawn(detect_geo(handle));
+
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            if window.label() == "overlay" {
+                match event {
+                    WindowEvent::CloseRequested { .. } => append_log("overlay CloseRequested"),
+                    WindowEvent::Destroyed => append_log("overlay Destroyed"),
+                    _ => {}
+                }
+            }
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                if window.label() == "main" {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
+            #[cfg(windows)]
+            if let WindowEvent::Focused(false) = event {
+                if window.label() == "main" {
+                    std::thread::spawn(trim_working_set);
+                }
+            }
+        })
+        .run(tauri::generate_context!())
+        .expect("error while running Open OP.GG");
+}
+
+fn handle_deep_link(app: &AppHandle, url: &str) {
+    let lower = url.to_lowercase();
+    if lower.contains("overlay-position-reset") {
+        if let Some(overlay) = app.get_webview_window("overlay") {
+            let _ = overlay.center();
+        }
+    } else if lower.contains("desktop-position-reset") {
+        if let Some(window) = app.get_webview_window("main") {
+            let _ = window.center();
+            let _ = window.show();
+            let _ = window.set_focus();
+        }
+    } else if lower.contains("overlay") {
+        toggle_overlay(app);
+    } else if let Some(window) = app.get_webview_window("main") {
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+}

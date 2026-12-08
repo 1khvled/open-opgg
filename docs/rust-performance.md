@@ -1,0 +1,42 @@
+# Performance measurements — 2026-12-08
+
+Machine: Windows 11, 4 logical cores, 1366x768, DPI 96, 1280x720 window.
+Method: PowerShell process-tree walk from the app PID (children included),
+WorkingSet64 summed, PrivateMemorySize64 summed, CPU sampled over 10 s and
+normalised to 4 cores. The Electron sample is the official OP.GG 3.4.4 at its
+loading/error screen because its remote renderer could not mount on this
+network; it is an Electron floor, not a full-UI number.
+
+| App / state | Processes | Working set | Private commit | Idle CPU |
+| --- | ---: | ---: | ---: | ---: |
+| Rust, home, fresh focused | 8 | 554.8 MB | 333.2 MB | 0.16 % |
+| Rust, champions, fresh focused | 8 | 606.9 MB | 390.9 MB | 0.47 % |
+| Rust, after idle trim | 8 | 283.7-338.9 MB | 300-390 MB | 0.12 % |
+| Rust, headless/idle (hidden) | 7 | 302.5 MB | - | - |
+| Rust, release headless after route sweep | 8 | 430.2 MB | 462.7 MB | 0.04 % |
+| Rust, release headless final smoke | 7 | 294.2 MB | - | - |
+| Rust, final release + mock LCU (overlay off) | 7 | 113.7 MB | 302.5 MB | 0.12 % |
+| Electron minimal harness + same renderer | 4 | 424.8 MB | 421.6 MB | 0.59 % |
+| Electron OP.GG, loading/error | 14 | 510.2 MB | 309.5 MB | 5.31 % |
+
+Notes:
+- Idle CPU before LCU throttling was ~4 % of 4 cores; process discovery is now
+  every 5 s and polling every 3 s while League is closed.
+- Single-process Chromium reached 468 MB but 1.37 % CPU and was rejected as an
+  unsupported/risky mode.
+- --disable-gpu (574 MB / 1.45 %), --in-process-gpu (594 MB / 3.24 %),
+  --enable-low-end-device-mode (557 MB / 0.39 %) and WebView2 LOW memory target
+  (592 MB / 5.51 %) were all rejected.
+- The idle trim is EmptyWorkingSet + SetProcessWorkingSetSize(-1,-1) on the
+  Rust and WebView2 process tree, triggered by the main window losing focus.
+  Pages fault back in on demand.
+
+Release build: 2 min 13 s, NSIS installer 11,855,338 bytes
+(Open OP.GG_2.0.0_x64-setup.exe, SHA256 29E6425E...E123800C).
+
+Electron same-renderer harness: Electron 33.2.1, BrowserWindow 1280x720
+show:false, webSecurity:false, backgroundThrottling:false, loading the same
+real OP.GG renderer from localhost:5178. Rust final smoke 294.2 MB is ~31 %
+lower than that 424.8 MB Electron harness; CPU 0.04-0.16 % vs 0.59 %. The
+official OP.GG app is heavier still (510 MB / 5.31 %) because of its extra
+services and Overwolf/updater work.
