@@ -22,6 +22,12 @@ Start-Sleep -Seconds 4
 (Invoke-WebRequest -Uri 'http://127.0.0.1:9222/json' -UseBasicParsing).Content | ConvertFrom-Json | ForEach-Object { $_.title + ' | ' + $_.url }
 "--- overlay DOM ---"
 node D:\Projects\open-opgg\rust\tools\cdp-overlay-eval.mjs "JSON.stringify({h:location.hash,rootLen:(document.getElementById('root')||{}).innerHTML?document.getElementById('root').innerHTML.length:0})"
+"--- overlay HUD mock (official panels + Augment cards) ---"
+node D:\Projects\open-opgg\rust\tools\cdp-overlay-eval.mjs @D:\Projects\open-opgg\rust\tools\overlay-mock.js
+Start-Sleep -Seconds 3
+$hud = node D:\Projects\open-opgg\rust\tools\cdp-overlay-eval.mjs @D:\Projects\open-opgg\rust\tools\overlay-assert.js
+$hud
+if ($hud -notmatch "Titan's Resolve") { throw "overlay HUD did not render the mock augment cards" }
 "--- overlay off ---"
 node D:\Projects\open-opgg\rust\tools\cdp-call.mjs D:\Projects\open-opgg\rust\tools\call-overlay-off.json
 "--- memory ---"

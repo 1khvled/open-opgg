@@ -121,6 +121,11 @@ The official overlay now paints. With a mock status push (no League client):
   81/198, 46/198.
 - Screenshot: `docs/verify/official-overlay-mock.png`.
 - Main window unchanged: `#/OP.GG/main/home` renders 27,680 chars.
+- `tools/headless-smoke.ps1` now pushes the same mock and asserts the card
+  text: root 28,402, `cards:true`, 266.0 MB / 8 processes after closing the
+  overlay.
+- Route sweep after the shim change: 11/11 routes, 0 broken images, lengths
+  1140 / 3719 / 1774 / 5125 / 1671 / 2470 / 1381 / 1150 / 552 / 552 / 540.
 
 ## Verification — 2026-12-08
 

@@ -433,7 +433,7 @@
   };
 
   window.__OPGG_LAST_CHAMPIONS = null;
-  api.on('champions', (data) => { window.__OPGG_LAST_CHAMPIONS = data; });
+  api.on('champions', (event, data) => { window.__OPGG_LAST_CHAMPIONS = data === undefined ? event : data; });
 
   /* ------------------------------------------------------------------ */
   /* window.game                                                        */
