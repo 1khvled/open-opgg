@@ -89,6 +89,9 @@ once the Rust bridge answers its calls.
 - [x] live OCR source for the offered augments (Windows OCR + 276-card catalog)
 - [x] augment levels 1/3, 7, 11, 15, death-gated after the first screen
 - [x] OCR watcher caches the event and restores it if the overlay is recreated
+- [x] BitBlt capture with a Windows Graphics Capture fallback for black
+      exclusive-fullscreen frames
+- [x] middle-band crop fallback when the full frame OCR returns no lines
 - [x] overlay:set-enabled semantics: enables the service without creating a window
 - [x] overlay:toggle creates/shows on hotkey; lazy memory preserved
 
@@ -107,8 +110,8 @@ once the Rust bridge answers its calls.
 
 ## Distribution
 
-- [x] NSIS installer: target/release/bundle/nsis/Open OP.GG_2.2.0_x64-setup.exe
-  (11,886,512 bytes, SHA256 7548D538...92F789D); installed 2.2.0 verified
+- [x] NSIS installer: target/release/bundle/nsis/Open OP.GG_2.2.1_x64-setup.exe
+  (11,903,102 bytes, SHA256 AFFEC15F...8F612F); installed 2.2.1 verified
 - [ ] portable build
 - [x] app icon and metadata
 - [x] headless smoke test (routes, overlay, memory)
@@ -126,7 +129,12 @@ once the Rust bridge answers its calls.
 - French `MOCK_LOCALE=fr_FR` + French frame: `HUD_OK` with
   "Détermination du titan", "Super-inventeur", "Retour aux bases";
   `AUTO_HIDE_OK`.
-- Scripts: `rust/tools/mayhem-smoke.ps1` (default en_US, `-Locale fr_FR`).
+- Real Hexgate Mayhem screenshot (Growth Spurt / Dawnbringer's Resolve /
+  Recursion): full-frame OCR returned no lines, the middle-band crop matched
+  ids 1401/1020/1068 at score 1.0; `tools/mayhem-real-frame.ps1` asserts it.
+- WGC forced path: `mayhem-smoke.ps1 -Wgc` -> `HUD_OK`, `AUTO_HIDE_OK`.
+- Scripts: `rust/tools/mayhem-smoke.ps1` (en_US default, `-Locale fr_FR`,
+  `-Wgc`) and `rust/tools/mayhem-real-frame.ps1`.
 
 ## Verification — 2026-12-09 (overlay)
 

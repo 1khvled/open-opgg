@@ -1,6 +1,6 @@
 [package]
 name = "open-opgg"
-version = "2.2.0"
+version = "2.2.1"
 description = "Open-source, ad-free, telemetry-free OP.GG desktop companion, rebuilt in Rust"
 authors = ["Open Source Community"]
 license = "MIT"
@@ -27,6 +27,7 @@ urlencoding = "2"
 open = "5"
 strsim = "0.11"
 image = { version = "0.25", default-features = false, features = ["png"] }
+windows-capture = "2.0.1"
 webview2-com = "0.39.1"
 windows-core = "0.62"
 # Win32 geometry for the overlay docking helpers (src/overlay.rs).

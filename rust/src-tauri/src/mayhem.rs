@@ -256,7 +256,7 @@ pub fn detect(lines: &[OcrLine], catalog: &[Augment]) -> Vec<Hit> {
     let mut best: Vec<Hit> = Vec::new();
 
     for line in lines {
-        let title_words: Vec<&OcrWord> = line.words.iter().filter(|w| w.height >= 12.0).collect();
+        let title_words: Vec<&OcrWord> = line.words.iter().filter(|w| w.height >= 18.0).collect();
         if title_words.is_empty() {
             continue;
         }
@@ -391,22 +391,53 @@ pub fn event(hits: &[Hit], locale: &str) -> Value {
     })
 }
 
+/// Crop a BGRA frame. A real game screenshot can contain large card art that
+/// makes the OCR engine return no text at all; the title/description band is
+/// the part that matters.
+pub fn crop(frame: &Frame, x: u32, y: u32, width: u32, height: u32) -> Frame {
+    let x = x.min(frame.width.saturating_sub(1));
+    let y = y.min(frame.height.saturating_sub(1));
+    let width = width.min(frame.width - x).max(1);
+    let height = height.min(frame.height - y).max(1);
+    let mut pixels = Vec::with_capacity((width * height * 4) as usize);
+    for row in 0..height {
+        let start = (((y + row) * frame.width + x) * 4) as usize;
+        let end = start + (width * 4) as usize;
+        pixels.extend_from_slice(&frame.pixels[start..end]);
+    }
+    Frame {
+        width,
+        height,
+        pixels,
+    }
+}
+
+/// The middle band that carries the augment card titles and descriptions.
+pub fn center_crop(frame: &Frame) -> Frame {
+    let x = frame.width * 5 / 100;
+    let y = frame.height * 20 / 100;
+    let width = frame.width * 90 / 100;
+    let height = frame.height * 60 / 100;
+    crop(frame, x, y, width, height)
+}
+
 /// OCR a PNG/JPEG file. Used by `mayhem:ocr-image` and the smoke test.
-pub fn recognize_image(path: &str, locale: &str) -> Result<Vec<OcrLine>, String> {
+pub fn load_image(path: &str) -> Result<Frame, String> {
     let image = image::open(path).map_err(|e| e.to_string())?.to_rgba8();
     let (width, height) = image.dimensions();
     let mut bgra = Vec::with_capacity((width * height * 4) as usize);
     for pixel in image.pixels() {
         bgra.extend_from_slice(&[pixel[2], pixel[1], pixel[0], 255]);
     }
-    recognize(
-        &Frame {
-            width,
-            height,
-            pixels: bgra,
-        },
-        locale,
-    )
+    Ok(Frame {
+        width,
+        height,
+        pixels: bgra,
+    })
+}
+
+pub fn recognize_image(path: &str, locale: &str) -> Result<Vec<OcrLine>, String> {
+    recognize(&load_image(path)?, locale)
 }
 
 /// BitBlt a rectangle of the desktop into a top-down BGRA frame.
@@ -465,6 +496,16 @@ pub fn capture_rect(x: i32, y: i32, width: i32, height: i32) -> Result<Frame, St
     }
 }
 
+/// Raw HWND for a top-level window title. Used by the WGC test path.
+pub fn window_hwnd(title: &str) -> Option<isize> {
+    let hwnd = unsafe { FindWindowW(None, &HSTRING::from(title)) }.ok()?;
+    if hwnd.0.is_null() {
+        None
+    } else {
+        Some(hwnd.0 as isize)
+    }
+}
+
 /// Screen rectangle of a top-level window (outer frame). Used by the blind
 /// capture test so the OCR watcher can run without League.
 pub fn window_screen_rect(title: &str) -> Result<(i32, i32, i32, i32), String> {
@@ -496,4 +537,99 @@ pub fn capture_primary() -> Result<Frame, String> {
         )
     };
     capture_rect(0, 0, width, height)
+}
+
+// ---------------------------------------------------------------------------
+// Windows Graphics Capture fallback
+// ---------------------------------------------------------------------------
+
+use std::sync::mpsc::{self, Sender};
+use std::time::Duration as StdDuration;
+
+use windows_capture::capture::{Context as WgcContext, GraphicsCaptureApiHandler};
+use windows_capture::frame::Frame as WgcFrame;
+use windows_capture::graphics_capture_api::InternalCaptureControl;
+use windows_capture::settings::{
+    ColorFormat, CursorCaptureSettings, DirtyRegionSettings, DrawBorderSettings,
+    MinimumUpdateIntervalSettings, SecondaryWindowSettings, Settings as WgcSettings,
+};
+use windows_capture::window::Window as WgcWindow;
+
+struct WgcOneShot {
+    sender: Sender<(u32, u32, Vec<u8>)>,
+}
+
+impl GraphicsCaptureApiHandler for WgcOneShot {
+    type Flags = Sender<(u32, u32, Vec<u8>)>;
+    type Error = Box<dyn std::error::Error + Send + Sync>;
+
+    fn new(ctx: WgcContext<Self::Flags>) -> Result<Self, Self::Error> {
+        Ok(Self { sender: ctx.flags })
+    }
+
+    fn on_frame_arrived(
+        &mut self,
+        frame: &mut WgcFrame,
+        _control: InternalCaptureControl,
+    ) -> Result<(), Self::Error> {
+        let mut buffer = frame.buffer()?;
+        let width = buffer.width();
+        let height = buffer.height();
+        let mut scratch = Vec::new();
+        let packed = buffer.as_nopadding_buffer(&mut scratch).to_vec();
+        let _ = self.sender.send((width, height, packed));
+        Ok(())
+    }
+}
+
+/// Capture a window with Windows Graphics Capture. Unlike BitBlt of the
+/// desktop DC, WGC reads the composed DirectX surface, so it keeps working
+/// when the League window is exclusive-fullscreen. The overlay is hidden by
+/// the caller, and WGC captures only the game window.
+pub fn capture_wgc(hwnd: isize) -> Result<Frame, String> {
+    if hwnd == 0 {
+        return Err("wgc: empty hwnd".to_string());
+    }
+    let (sender, receiver) = mpsc::channel();
+    let window = WgcWindow::from_raw_hwnd(hwnd as *mut c_void);
+    let settings = WgcSettings::new(
+        window,
+        CursorCaptureSettings::WithoutCursor,
+        DrawBorderSettings::WithoutBorder,
+        SecondaryWindowSettings::Exclude,
+        MinimumUpdateIntervalSettings::Default,
+        DirtyRegionSettings::Default,
+        ColorFormat::Bgra8,
+        sender,
+    );
+    let control =
+        WgcOneShot::start_free_threaded(settings).map_err(|error| format!("wgc start: {error}"))?;
+    let received = receiver.recv_timeout(StdDuration::from_secs(3));
+    let _ = control.stop();
+    let (width, height, mut pixels) = received.map_err(|error| format!("wgc frame: {error}"))?;
+    let expected = (width as usize) * (height as usize) * 4;
+    if pixels.len() < expected {
+        return Err(format!("wgc: short frame {} < {}", pixels.len(), expected));
+    }
+    pixels.truncate(expected);
+    for pixel in pixels.chunks_exact_mut(4) {
+        pixel[3] = 255;
+    }
+    Ok(Frame {
+        width,
+        height,
+        pixels,
+    })
+}
+
+/// True when BitBlt produced a black frame (the classic exclusive-fullscreen
+/// failure). A sample of the pixels is used so the check is cheap.
+pub fn is_mostly_black(frame: &Frame) -> bool {
+    let mut total = 0u64;
+    let mut count = 0u64;
+    for pixel in frame.pixels.chunks_exact(4).step_by(97) {
+        total += pixel[0] as u64 + pixel[1] as u64 + pixel[2] as u64;
+        count += 3;
+    }
+    count > 0 && total / count < 8
 }

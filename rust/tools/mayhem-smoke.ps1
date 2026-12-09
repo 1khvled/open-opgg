@@ -1,4 +1,4 @@
-param([string]$Exe = '', [string]$Locale = 'en_US')
+param([string]$Exe = '', [string]$Locale = 'en_US', [switch]$Wgc)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 $mockDir = Join-Path $root 'rust\tools\mock-lcu'
@@ -26,6 +26,7 @@ try {
   $env:MOCK_DEAD = 'false'
   $env:MOCK_LOCALE = $Locale
   $env:MAYHEM_TEST_FRAME = if ($Locale -like 'fr*') { 'fr' } else { 'en' }
+  if ($Wgc) { $env:OPEN_OPGG_MAYHEM_FORCE_WGC = '1' } else { Remove-Item Env:OPEN_OPGG_MAYHEM_FORCE_WGC -ErrorAction SilentlyContinue }
   $server = Start-Process -FilePath node -ArgumentList (Join-Path $mockDir 'server.mjs') -PassThru
   Start-Sleep -Seconds 2
 
@@ -88,6 +89,6 @@ finally {
   if ($server) { Stop-ProcessTree $server.Id }
   Remove-Item $lock -Force -ErrorAction SilentlyContinue
   Remove-Item (Join-Path $mockDir 'phase.txt') -Force -ErrorAction SilentlyContinue
-  Remove-Item Env:MOCK_PHASE,Env:MOCK_QUEUE,Env:MOCK_MAP,Env:MOCK_LCU_PORT,Env:MOCK_LEVEL,Env:MOCK_DEAD,Env:MOCK_LOCALE,Env:MAYHEM_TEST_FRAME -ErrorAction SilentlyContinue
+  Remove-Item Env:MOCK_PHASE,Env:MOCK_QUEUE,Env:MOCK_MAP,Env:MOCK_LCU_PORT,Env:MOCK_LEVEL,Env:MOCK_DEAD,Env:MOCK_LOCALE,Env:MAYHEM_TEST_FRAME,Env:OPEN_OPGG_MAYHEM_FORCE_WGC -ErrorAction SilentlyContinue
   Remove-Item Env:OPEN_OPGG_LCU_LOCKFILE,Env:OPEN_OPGG_LIVE_URL,Env:OPEN_OPGG_MAYHEM_TEST_WINDOW -ErrorAction SilentlyContinue
 }

@@ -206,6 +206,30 @@ fn opgg_locale(locale: &str) -> String {
     .to_string()
 }
 
+fn mayhem_ocr(
+    frame: &mayhem::Frame,
+    locale: &str,
+    catalog: &[mayhem::Augment],
+) -> Result<(Vec<mayhem::OcrLine>, Vec<mayhem::Hit>), String> {
+    let mut lines = mayhem::recognize(frame, locale)?;
+    let mut hits = mayhem::detect(&lines, catalog);
+    if hits.len() < 3 {
+        /* A real game screenshot can make the OCR engine return no lines at
+        all because of the large card art. The middle title band is a much
+        cleaner input; use it when the full frame does not produce three
+        cards. */
+        let cropped = mayhem::center_crop(frame);
+        if let Ok(cropped_lines) = mayhem::recognize(&cropped, locale) {
+            let cropped_hits = mayhem::detect(&cropped_lines, catalog);
+            if cropped_hits.len() > hits.len() {
+                lines = cropped_lines;
+                hits = cropped_hits;
+            }
+        }
+    }
+    Ok((lines, hits))
+}
+
 async fn mayhem_catalog_for(
     state: &AppState,
     locale: &str,
@@ -729,12 +753,11 @@ async fn mayhem_watch(app: AppHandle) {
                     let lcu = state.lcu.lock().unwrap();
                     lcu.client_locale.clone()
                 };
-                if let Ok(lines) = mayhem::recognize(&frame, &test_locale) {
-                    let catalog = {
-                        let state = app.state::<AppState>();
-                        mayhem_catalog(&state).await.unwrap_or_default()
-                    };
-                    let hits = mayhem::detect(&lines, &catalog);
+                let catalog = {
+                    let state = app.state::<AppState>();
+                    mayhem_catalog(&state).await.unwrap_or_default()
+                };
+                if let Ok((lines, hits)) = mayhem_ocr(&frame, &test_locale, &catalog) {
                     append_log(&format!(
                         "mayhem: test window OCR lines={} hits={}",
                         lines.len(),
@@ -865,13 +888,22 @@ async fn mayhem_watch(app: AppHandle) {
             }
 
             let frame = if let Ok(title) = std::env::var("OPEN_OPGG_MAYHEM_TEST_WINDOW") {
-                mayhem::window_screen_rect(&title)
-                    .and_then(|(x, y, width, height)| mayhem::capture_rect(x, y, width, height))
-                    .ok()
+                if std::env::var("OPEN_OPGG_MAYHEM_FORCE_WGC").is_ok() {
+                    mayhem::window_hwnd(&title).and_then(|hwnd| mayhem::capture_wgc(hwnd).ok())
+                } else {
+                    mayhem::window_screen_rect(&title)
+                        .and_then(|(x, y, width, height)| mayhem::capture_rect(x, y, width, height))
+                        .ok()
+                }
             } else {
                 overlay::find_league_window().and_then(|hwnd| {
                     overlay::league_client_rect(hwnd).and_then(|rect| {
-                        mayhem::capture_rect(rect.x, rect.y, rect.width, rect.height).ok()
+                        let mut frame =
+                            mayhem::capture_rect(rect.x, rect.y, rect.width, rect.height).ok();
+                        if frame.as_ref().map(mayhem::is_mostly_black).unwrap_or(true) {
+                            frame = mayhem::capture_wgc(hwnd).ok();
+                        }
+                        frame
                     })
                 })
             };
@@ -886,10 +918,9 @@ async fn mayhem_watch(app: AppHandle) {
             }
 
             if let Some(frame) = frame {
-                match mayhem::recognize(&frame, &client_locale) {
-                    Ok(lines) => {
-                        let catalog = mayhem_catalog(&state).await.unwrap_or_default();
-                        let hits = mayhem::detect(&lines, &catalog);
+                let catalog = mayhem_catalog(&state).await.unwrap_or_default();
+                match mayhem_ocr(&frame, &client_locale, &catalog) {
+                    Ok((lines, hits)) => {
                         append_log(&format!(
                             "mayhem: OCR level={level} locale={client_locale} catalog={} lines={:?} hits={}",
                             catalog.len(),
@@ -1579,9 +1610,9 @@ async fn opgg_invoke(
             let locale = arg_at(&args, 1)
                 .and_then(|v| v.as_str().map(str::to_owned))
                 .unwrap_or_else(|| state.lcu.lock().unwrap().client_locale.clone());
-            let lines = mayhem::recognize_image(&path, &locale)?;
+            let frame = mayhem::load_image(&path)?;
             let catalog = mayhem_catalog_for(&state, &locale).await?;
-            let hits = mayhem::detect(&lines, &catalog);
+            let (lines, hits) = mayhem_ocr(&frame, &locale, &catalog)?;
             Ok(json!({
                 "lines": lines.iter().map(|line| line.text.clone()).collect::<Vec<_>>(),
                 "matches": hits,
@@ -1591,9 +1622,8 @@ async fn opgg_invoke(
         "mayhem:ocr-screen" => {
             let frame = mayhem::capture_primary()?;
             let locale = state.lcu.lock().unwrap().client_locale.clone();
-            let lines = mayhem::recognize(&frame, &locale)?;
             let catalog = mayhem_catalog(&state).await?;
-            let hits = mayhem::detect(&lines, &catalog);
+            let (lines, hits) = mayhem_ocr(&frame, &locale, &catalog)?;
             Ok(json!({
                 "width": frame.width,
                 "height": frame.height,
@@ -1610,9 +1640,8 @@ async fn opgg_invoke(
             let height = rect.get("height").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
             let frame = mayhem::capture_rect(x, y, width, height)?;
             let locale = state.lcu.lock().unwrap().client_locale.clone();
-            let lines = mayhem::recognize(&frame, &locale)?;
             let catalog = mayhem_catalog(&state).await?;
-            let hits = mayhem::detect(&lines, &catalog);
+            let (lines, hits) = mayhem_ocr(&frame, &locale, &catalog)?;
             Ok(json!({
                 "width": frame.width,
                 "height": frame.height,

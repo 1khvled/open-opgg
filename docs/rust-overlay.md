@@ -59,7 +59,11 @@ the cards from the screen:
    data and captures on death.
 2. The overlay is hidden for ~180 ms, the League client rectangle is captured
    with GDI `BitBlt`, and the overlay is shown again without activating. This
-   keeps the HUD's own catalog panel out of the OCR frame.
+   keeps the HUD's own catalog panel out of the OCR frame. If the BitBlt frame
+   is black (exclusive fullscreen), `capture_wgc` uses Windows Graphics Capture
+   on the game window instead; WGC reads the composed DirectX surface and does
+   not need the desktop DC. A `OPEN_OPGG_MAYHEM_FORCE_WGC` test switch forces
+   that path without a fullscreen game.
 3. The built-in Windows OCR engine for the **League client locale** (from
    `/riotclient/region-locale`, e.g. fr-FR, cached per locale) reads the frame.
    Only title-sized words (>= 12 px) are matched against the 276-entry
@@ -70,7 +74,11 @@ the cards from the screen:
    name such as "Détermination du titan" is not displaced by
    "Détermination du héraut de l'aube". Descriptions and rarity labels are
    ignored, and short words cannot partial-match longer names.
-4. Three matches become a real `lol:mayhem.gepEvent` payload (id, key, name,
+4. If the full frame produces fewer than three matches, the middle 90% x 60%
+   band is OCR'd separately. Large card art can make the full-frame OCR return
+   no lines at all; the title band is the clean input (this is what makes the
+   real Hexgate screenshot work).
+5. Three matches become a real `lol:mayhem.gepEvent` payload (id, key, name,
    recognizedText, score, rect), cached in `AppState.mayhem_event` and published
    through `__status`. The official React panel renders the three cards.
 
@@ -91,11 +99,21 @@ still works).
 - `__phase=EndOfGame`: the overlay auto-hides (no overlay page).
 - `tools/mayhem-smoke.ps1` runs all of this against the release build
   (`-Exe <path>` also checks the installed build).
+- **Real Mayhem frame** (Hexgate screenshot: Growth Spurt, Dawnbringer's
+  Resolve, Recursion): full-frame OCR returns no lines, the middle-band crop
+  returns all three and `detect` matches ids 1401/1020/1068 at score 1.0.
+  `tools/mayhem-real-frame.ps1` asserts this against the release and the
+  installed build. The screenshot is a test fixture
+  (`docs/verify/mayhem-real-frame.png`), not shipped with the app. Source:
+  https://hexgate.app/blog/aram-mayhem-overlay
+- **WGC path**: `mayhem-smoke.ps1 -Wgc` forces Windows Graphics Capture on the
+  synthetic window; `HUD_OK`, `AUTO_HIDE_OK`.
 - French client locale (fr_FR): cards render as "Détermination du titan",
   "Super-inventeur", "Retour aux bases"; smoke `HUD_OK`, `AUTO_HIDE_OK`.
-- Release 2.2.0: HUD `cards:true`, `AUTO_HIDE_OK`, working set trimmed to
-  153.5 MB / 8 processes (English) and 241.2 MB (French); the installed 2.2.0
-  French build passes the same smoke at 256.8 MB.
+- Release 2.2.1: HUD `cards:true`, `AUTO_HIDE_OK`, working set trimmed to
+  145.6 MB / 8 processes (English BitBlt), 263.7 MB (French) and 155.6 MB
+  (forced WGC); the installed 2.2.1 French build passes at 241.8 MB.
+- WGC forced path: `mayhem-smoke.ps1 -Wgc` -> `HUD_OK`, `AUTO_HIDE_OK`.
 - `mayhem-smoke.ps1 -Locale fr_FR` covers the localized path; the English
   default remains `en_US`.
 

@@ -60,14 +60,14 @@ user's League client or their own app instance.
 - Keep the Electron preload surface (`window.app`, `window.api`, `window.game`)
   compatible; the official renderer is unmodified.
 
-## Known gaps (as of the Rust 2.0.0 build)
+## Known gaps (as of the Rust 2.2.1 build)
 
 - Overlay window renders the official HUD (gold diff, augment catalog, bench,
   item/skill shells) and fits the game window. The three offered Mayhem cards
   are detected locally with Windows OCR (`mayhem.rs`) at levels 1/3, 7, 11, 15
-  and while dead; no Overwolf GEP or game-process access. Exclusive-fullscreen
-  BitBlt can be black, so OCR needs borderless/windowed. See
-  `docs/rust-overlay.md`.
+  and while dead; no Overwolf GEP or game-process access. BitBlt is used first,
+  with a Windows Graphics Capture fallback for exclusive-fullscreen frames and
+  a middle-band crop for large card art. See `docs/rust-overlay.md`.
 - `stats`, `collections` and `quickplay` need a signed-in member session.
 - Live 5v5 observer panels are unverified; Practice Tool has no observer feed.
 - Native DirectX overlay hooking is intentionally not implemented.
