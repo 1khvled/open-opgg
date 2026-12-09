@@ -1,6 +1,5 @@
-# Node modules & dependencies
+# Node modules
 node_modules/
-package-lock.json
 
 # Build outputs & installers (too large for git)
 dist/
