@@ -1,10 +1,16 @@
-﻿<div align="center">
+﻿> **Active app: `rust/`** — Tauri 2 + WebView2 + Rust, serving the official OP.GG 3.4.4 renderer.
+> `rust/README.md` for the build, `docs/rust-overlay.md` for the official in-game HUD,
+> `AGENTS.md` for the workspace rules. The Electron code at the repository root is the
+> legacy implementation and is no longer the shipped app.
+
+<div align="center">
 
 # ⚡ Open OP.GG Desktop
 
 ### A High-Performance, Open-Source & Telemetry-Free Desktop Companion for League of Legends
 
-[![Electron](https://img.shields.io/badge/Electron-33.x-47848F.svg?style=for-the-badge&logo=electron&logoColor=white)](https://www.electronjs.org/)
+[![Tauri](https://img.shields.io/badge/Tauri-2.x-24C8DB.svg?style=for-the-badge&logo=tauri&logoColor=white)](https://tauri.app/)
+[![Electron](https://img.shields.io/badge/Electron-legacy-47848F.svg?style=for-the-badge&logo=electron&logoColor=white)](https://www.electronjs.org/)
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D18.0.0-339933.svg?style=for-the-badge&logo=node.js&logoColor=white)](https://nodejs.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg?style=for-the-badge)](LICENSE)
 [![League of Legends](https://img.shields.io/badge/League_of_Legends-Live_Companion-C89B3C.svg?style=for-the-badge&logo=league-of-legends&logoColor=white)](https://www.leagueoflegends.com/)
@@ -31,7 +37,7 @@ Rebuilt from evidence recovered through clean-room reverse engineering, every de
 ## ⚡ Core Features
 
 ### 🎮 In-Game HUD & Overlay
-* **Frameless & Transparent:** Native DirectX/OpenGL-compatible HUD that floats unobtrusively above your game client.
+* **Frameless & Transparent:** A separate always-on-top WebView2 layer that floats above the game client — no process injection, no DirectX hooking.
 * **Live Match Insights:** Real-time champion cards, current rune trees, recommended build paths, and skill leveling orders.
 * **Objective Timers & Bench Advisor:** Automatic jungle/dragon timers and optimal ARAM bench swap suggestions.
 
