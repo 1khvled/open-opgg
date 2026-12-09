@@ -86,7 +86,9 @@ once the Rust bridge answers its calls.
 - [x] full-screen overlay fitted to the League game window (primary monitor fallback)
 - [x] auto show on InProgress, auto hide when the game ends
 - [x] three augment-choice cards render from a mock lol:mayhem.gepEvent
-- [ ] live GEP/OCR source for the three offered augments (Overwolf package not available)
+- [x] live OCR source for the offered augments (Windows OCR + 276-card catalog)
+- [x] augment levels 1/3, 7, 11, 15, death-gated after the first screen
+- [x] OCR watcher caches the event and restores it if the overlay is recreated
 - [x] overlay:set-enabled semantics: enables the service without creating a window
 - [x] overlay:toggle creates/shows on hotkey; lazy memory preserved
 
@@ -105,12 +107,26 @@ once the Rust bridge answers its calls.
 
 ## Distribution
 
-- [x] NSIS installer: target/release/bundle/nsis/Open OP.GG_2.1.0_x64-setup.exe
-  (11,856,896 bytes, SHA256 5EF8CCA5...8C831227); installed 2.1.0 verified
+- [x] NSIS installer: target/release/bundle/nsis/Open OP.GG_2.2.0_x64-setup.exe
+  (11,886,512 bytes, SHA256 7548D538...92F789D); installed 2.2.0 verified
 - [ ] portable build
 - [x] app icon and metadata
 - [x] headless smoke test (routes, overlay, memory)
 - [x] update check module (GitHub releases, no auto-install)
+
+## Verification — 2026-12-09 (OCR augment cards)
+
+- Synthetic 1000x300 frame: OCR matched `Titan's Resolve`, `Apex Inventor`,
+  `Back To Basics` exactly (score 1.0 each).
+- Mock LCU `InProgress` + live level 3: watcher captured a test window,
+  published `lol:mayhem.gepEvent`; official overlay `cards:true`, root 24,124.
+- Level 7 alive: no capture, `cards:false`; level 7 + `isDead:true`: capture,
+  publish, `cards:true`.
+- `__phase=EndOfGame`: overlay auto-hid.
+- French `MOCK_LOCALE=fr_FR` + French frame: `HUD_OK` with
+  "Détermination du titan", "Super-inventeur", "Retour aux bases";
+  `AUTO_HIDE_OK`.
+- Scripts: `rust/tools/mayhem-smoke.ps1` (default en_US, `-Locale fr_FR`).
 
 ## Verification — 2026-12-09 (overlay)
 

@@ -17,6 +17,9 @@ network; it is an Electron floor, not a full-UI number.
 | Rust, release headless final smoke | 7 | 294.2 MB | - | - |
 | Rust, final release + mock LCU (overlay off) | 7 | 113.7 MB | 302.5 MB | 0.12 % |
 | Rust 2.1.0, headless + overlay HUD mock (cards) | 8 | 266.0 MB | - | - |
+| Rust 2.2.0, OCR Mayhem HUD + auto-hide (English) | 8 | 153.5 MB | - | - |
+| Rust 2.2.0, OCR Mayhem HUD + auto-hide (French) | 8 | 241.2 MB | - | - |
+| Rust 2.2.0 installed, French OCR smoke | 8 | 256.8 MB | - | - |
 | Electron minimal harness + same renderer | 4 | 424.8 MB | 421.6 MB | 0.59 % |
 | Electron OP.GG, loading/error | 14 | 510.2 MB | 309.5 MB | 5.31 % |
 
@@ -32,10 +35,12 @@ Notes:
   Rust and WebView2 process tree, triggered by the main window losing focus.
   Pages fault back in on demand.
 
-Release build 2.1.0: 2 min 07 s, NSIS installer 11,856,896 bytes
-(Open OP.GG_2.1.0_x64-setup.exe, SHA256 5EF8CCA5...8C831227).
-The 2.1.0 headless smoke renders the official overlay HUD and the three
-Mayhem augment cards, then closes the overlay: 266.0 MB / 8 processes.
+Release build 2.2.0: 2 min 25 s, NSIS installer 11,886,512 bytes
+(Open OP.GG_2.2.0_x64-setup.exe, SHA256 7548D538...92F789D).
+The 2.2.0 Mayhem smoke runs the OCR watcher against a mock LCU, renders the
+three augment cards, then auto-hides the overlay: 153.5 MB / 8 processes in
+English, 241.2 MB in French, and 256.8 MB for the installed French build after
+the post-publish working-set trim. All remain below the 510 MB Electron floor.
 
 Electron same-renderer harness: Electron 33.2.1, BrowserWindow 1280x720
 show:false, webSecurity:false, backgroundThrottling:false, loading the same

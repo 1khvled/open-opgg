@@ -16,7 +16,7 @@ expects. That is fixed.
       │    lol:game:live:player_list
       │    lol:game:live:active_player
       │    lol:game:live:diff
-      │    lol:mayhem.gepEvent        (when supplied)
+      │    lol:mayhem.gepEvent        (OCR watcher)
       └─ app.emit("opgg-push", { channel: "__status", data })
 
     renderer-shim.js
@@ -47,46 +47,57 @@ Auto behaviour: the poller shows the HUD when the phase becomes `InProgress`
 in-game/champ-select. A manual tray/hotkey toggle clears the auto flag, so the
 poller never closes a HUD the user opened on purpose.
 
-## Keeping the served shim in sync
+## Mayhem augment cards without Overwolf GEP
 
-`assets/renderer/` is gitignored and recreated by `import-assets.mjs`, which
-copies `src/renderer-shim.js` once. `npm run dev` and `npm run build` now run
-`tools/sync-shim.mjs` first; editing the shim without it silently served the
-old bridge.
+The shipped app gets the three offered augments from Overwolf's GEP package. A
+plain Rust process cannot load that package, so `src-tauri/src/mayhem.rs` reads
+the cards from the screen:
 
-## Verified (no League client — mock push)
+1. `mayhem_watch` opens a capture window when the champion reaches an augment
+   level: **1/3 (spawn), 7, 11, 15**. After the first screen, cards only appear
+   while the player is dead, so the watcher reads `isDead` from the live client
+   data and captures on death.
+2. The overlay is hidden for ~180 ms, the League client rectangle is captured
+   with GDI `BitBlt`, and the overlay is shown again without activating. This
+   keeps the HUD's own catalog panel out of the OCR frame.
+3. The built-in Windows OCR engine for the **League client locale** (from
+   `/riotclient/region-locale`, e.g. fr-FR, cached per locale) reads the frame.
+   Only title-sized words (>= 12 px) are matched against the 276-entry
+   `lol-api-champion.op.gg/api/meta/aram-augments` catalog in English **and**
+   the client locale, using exact, containment, Jaro-Winkler and per-word
+   overlap matching. Sliding 1..4-word windows handle adjacent titles that OCR
+   merges; hits on the same horizontal slot keep the best score, so a shorter
+   name such as "Détermination du titan" is not displaced by
+   "Détermination du héraut de l'aube". Descriptions and rarity labels are
+   ignored, and short words cannot partial-match longer names.
+4. Three matches become a real `lol:mayhem.gepEvent` payload (id, key, name,
+   recognizedText, score, rect), cached in `AppState.mayhem_event` and published
+   through `__status`. The official React panel renders the three cards.
 
-```
-window.__opggDebug.status({ "lol:game.phase": "InProgress", "lol:game.queueId": 2400,
-  "lol:game.mapId": "KIWI", ... });
-window.__opggDebug.emit("lol-overlay-skill-size", { width: 1366, height: 768, ... });
-window.__opggDebug.emit("overlay-reset", null);
-```
+No game-process access, no injection, no upload: the frame stays in memory and
+OCR is local. Borderless/windowed is required; exclusive-fullscreen BitBlt can
+return a black frame, in which case OCR simply finds nothing (the catalog panel
+still works).
 
-Result at 1366x768: `overlay-main` 1366x768, root 27,023 chars, and the shipped
-panels render — gold diff, augment panel and, with a valid
-`lol:mayhem.gepEvent`, the three augment-choice cards:
+## Verified (no League client)
 
-```
-E  Titan's Resolve    Situationnel      178/198
-B  Apex Inventor      Dépend de la compo  81/198
-A  Back To Basics     Choix fiable       46/198
-```
+- Synthetic 1000x300 card frame: OCR finds exactly
+  `Titan's Resolve`, `Apex Inventor`, `Back To Basics` (scores 1.0 each).
+- Mock LCU phase `InProgress` + live level 3: the watcher captures a test
+  window, publishes the event, and the official overlay shows the three cards
+  (`cards:true`, root 24,124).
+- Mock LCU level 7 while alive: no capture, `cards:false`.
+- Mock LCU level 7 + `isDead:true`: capture, publish, `cards:true`.
+- `__phase=EndOfGame`: the overlay auto-hides (no overlay page).
+- `tools/mayhem-smoke.ps1` runs all of this against the release build
+  (`-Exe <path>` also checks the installed build).
+- French client locale (fr_FR): cards render as "Détermination du titan",
+  "Super-inventeur", "Retour aux bases"; smoke `HUD_OK`, `AUTO_HIDE_OK`.
+- Release 2.2.0: HUD `cards:true`, `AUTO_HIDE_OK`, working set trimmed to
+  153.5 MB / 8 processes (English) and 241.2 MB (French); the installed 2.2.0
+  French build passes the same smoke at 256.8 MB.
+- `mayhem-smoke.ps1 -Locale fr_FR` covers the localized path; the English
+  default remains `en_US`.
 
-Screenshot: `docs/verify/official-overlay-mock.png`.
-
-The same assertion runs against the **installed** 2.1.0 build
-(`%LOCALAPPDATA%\Open OP.GG\open-opgg.exe`): root 28,402, `cards:true`, and
-no `open-opgg` process left after the test. `tools/headless-smoke.ps1` repeats
-it automatically and reports 266.0 MB / 8 processes after closing the overlay.
-
-## Mayhem augment choices
-
-The renderer reads `lol:mayhem.gepEvent` (three matches with `id`, `key`,
-`name`, `rect`, `recognizedText`, `score`) and
-`lol:mayhem.pickedAugment`. The shipped app obtains these from Overwolf's GEP
-package, which is not available to a plain Rust/Tauri process. Without it the
-official augment panel still renders the champion's augment catalog and stats
-(`/api/contents/stats/champions/{id}/aram-augments`), but it cannot know which
-three cards the game offered. Wiring a local GEP/OCR source is the remaining
-step for the choice cards.
+Screenshots: `docs/verify/official-overlay-ocr.png` (OCR-driven cards) and
+`docs/verify/official-overlay-mock.png` (mock event).

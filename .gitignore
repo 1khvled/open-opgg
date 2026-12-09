@@ -44,6 +44,7 @@ rust/tools/mock-lcu/cert.pem
 rust/tools/mock-lcu/*.log
 rust/tools/mock-lcu/server.out
 rust/tools/mock-lcu/server.err
+rust/tools/mock-lcu/phase.txt
 
 # Electron benchmark harness
 rust/tools/electron-bench/node_modules/

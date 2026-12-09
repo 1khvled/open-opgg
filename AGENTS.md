@@ -64,8 +64,10 @@ user's League client or their own app instance.
 
 - Overlay window renders the official HUD (gold diff, augment catalog, bench,
   item/skill shells) and fits the game window. The three offered Mayhem cards
-  need a GEP/OCR feed: the shipped app uses Overwolf's GEP package, which a
-  plain Rust process cannot load. See `docs/rust-overlay.md`.
+  are detected locally with Windows OCR (`mayhem.rs`) at levels 1/3, 7, 11, 15
+  and while dead; no Overwolf GEP or game-process access. Exclusive-fullscreen
+  BitBlt can be black, so OCR needs borderless/windowed. See
+  `docs/rust-overlay.md`.
 - `stats`, `collections` and `quickplay` need a signed-in member session.
 - Live 5v5 observer panels are unverified; Practice Tool has no observer feed.
 - Native DirectX overlay hooking is intentionally not implemented.

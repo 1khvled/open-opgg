@@ -11,7 +11,12 @@ await new Promise((r, j) => { ws.addEventListener('open', r); ws.addEventListene
 const inner = "window.__CALL_RESULT='pending';window.__TAURI__.core.invoke('opgg_invoke',{channel:" + JSON.stringify(spec.channel) + ",args:" + JSON.stringify(spec.args || []) + "}).then(function(r){window.__CALL_RESULT=JSON.stringify(r)}).catch(function(e){window.__CALL_RESULT='ERR '+e});";
 const outer = "window.__CALL_RESULT=null;(function(){var s=document.createElement('script');s.textContent=" + JSON.stringify(inner) + ";document.head.appendChild(s)})();'injected'";
 await send('Runtime.evaluate', { expression: outer, returnByValue: true });
-await new Promise(r => setTimeout(r, 1800));
-const res = await send('Runtime.evaluate', { expression: 'window.__CALL_RESULT', returnByValue: true });
-console.log(res.result.result.value);
+let value = 'pending';
+for (let i = 0; i < 60; i += 1) {
+  await new Promise((r) => setTimeout(r, 250));
+  const res = await send('Runtime.evaluate', { expression: 'window.__CALL_RESULT', returnByValue: true });
+  value = res && res.result && res.result.result ? res.result.result.value : null;
+  if (value !== 'pending' && value !== null) break;
+}
+console.log(value);
 ws.close();

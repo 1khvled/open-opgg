@@ -1,0 +1,93 @@
+param([string]$Exe = '', [string]$Locale = 'en_US')
+$ErrorActionPreference = 'Stop'
+$root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
+$mockDir = Join-Path $root 'rust\tools\mock-lcu'
+if (-not $Exe) { $Exe = Join-Path $root 'rust\src-tauri\target\release\open-opgg.exe' }
+$lock = Join-Path $env:TEMP 'opencode\mayhem-smoke-lockfile.txt'
+$app = $null
+$server = $null
+$form = $null
+
+function Stop-ProcessTree($id) {
+  if ($id) { & taskkill.exe /PID $id /T /F 2>$null | Out-Null }
+}
+
+try {
+  Get-Process -Name 'open-opgg' -ErrorAction SilentlyContinue | Stop-Process -Force
+  Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'mock-lcu\\server.mjs' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+  Get-Process -Name 'powershell' -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -eq 'Mayhem OCR Test' } | Stop-Process -Force -ErrorAction SilentlyContinue
+  Remove-Item (Join-Path $mockDir 'phase.txt') -Force -ErrorAction SilentlyContinue
+
+  $env:MOCK_PHASE = 'InProgress'
+  $env:MOCK_QUEUE = '2400'
+  $env:MOCK_MAP = 'KIWI'
+  $env:MOCK_LCU_PORT = '29999'
+  $env:MOCK_LEVEL = '3'
+  $env:MOCK_DEAD = 'false'
+  $env:MOCK_LOCALE = $Locale
+  $env:MAYHEM_TEST_FRAME = if ($Locale -like 'fr*') { 'fr' } else { 'en' }
+  $server = Start-Process -FilePath node -ArgumentList (Join-Path $mockDir 'server.mjs') -PassThru
+  Start-Sleep -Seconds 2
+
+  Set-Content -Path $lock -Value 'mock:1234:29999:token:https' -NoNewline
+  $form = Start-Process -FilePath powershell.exe -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File',(Join-Path $PSScriptRoot 'show-ocr-test-window.ps1') -PassThru
+  Start-Sleep -Seconds 2
+
+  $env:OPEN_OPGG_LCU_LOCKFILE = $lock
+  $env:OPEN_OPGG_LIVE_URL = 'https://127.0.0.1:29999/liveclientdata/allgamedata'
+  $env:OPEN_OPGG_MAYHEM_TEST_WINDOW = 'Mayhem OCR Test'
+  $env:OPEN_OPGG_HEADLESS = '1'
+  Remove-Item Env:OPEN_OPGG_MAYHEM_TEST_HOOK -ErrorAction SilentlyContinue
+  $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=9222'
+
+  $app = Start-Process -FilePath $Exe -PassThru
+
+  $hud = $null
+  for ($i = 0; $i -lt 20; $i += 1) {
+    Start-Sleep -Seconds 2
+    try { $hud = node (Join-Path $PSScriptRoot 'cdp-overlay-eval.mjs') ('@' + (Join-Path $PSScriptRoot 'overlay-assert.js')) 2>$null } catch { $hud = $null }
+    if ($hud -match "Titan's Resolve") { break }
+  }
+  $expected = if ($Locale -like 'fr*') { 'termination' } else { "Titan's Resolve" }
+  if ($hud -notmatch [regex]::Escape($expected)) { throw "Mayhem OCR HUD did not render the three cards: $hud" }
+  "HUD_OK $hud"
+
+  $procs = Get-CimInstance Win32_Process
+  $ids = New-Object System.Collections.Generic.HashSet[int]
+  [void]$ids.Add($app.Id)
+  $changed = $true
+  while ($changed) {
+    $changed = $false
+    foreach ($proc in $procs) {
+      if ($ids.Contains([int]$proc.ParentProcessId) -and -not $ids.Contains([int]$proc.ProcessId)) {
+        [void]$ids.Add([int]$proc.ProcessId)
+        $changed = $true
+      }
+    }
+  }
+  $ws = 0
+  foreach ($id in $ids) {
+    $g = Get-Process -Id $id -ErrorAction SilentlyContinue
+    if ($g) { $ws += $g.WorkingSet64 }
+  }
+  "WORKING_SET_MB=$([math]::Round($ws / 1MB, 1)) PROCS=$($ids.Count)"
+  $shotName = if ($Locale -like 'fr*') { 'official-overlay-ocr-fr.png' } else { 'official-overlay-ocr.png' }
+  $shot = Join-Path $root ('docs\verify\' + $shotName)
+  node (Join-Path $PSScriptRoot 'cdp-screenshot.mjs') $shot
+
+  curl.exe -s -k 'https://127.0.0.1:29999/__phase?value=EndOfGame' | Out-Null
+  Start-Sleep -Seconds 6
+  $pages = (Invoke-WebRequest -Uri 'http://127.0.0.1:9222/json' -UseBasicParsing).Content | ConvertFrom-Json
+  if ($pages | Where-Object { $_.url -match 'overlay/index.html' }) { throw 'overlay did not auto-hide at EndOfGame' }
+  'AUTO_HIDE_OK'
+  "MAYHEM_SMOKE_OK"
+}
+finally {
+  if ($app) { Stop-ProcessTree $app.Id }
+  if ($form) { Stop-ProcessTree $form.Id }
+  if ($server) { Stop-ProcessTree $server.Id }
+  Remove-Item $lock -Force -ErrorAction SilentlyContinue
+  Remove-Item (Join-Path $mockDir 'phase.txt') -Force -ErrorAction SilentlyContinue
+  Remove-Item Env:MOCK_PHASE,Env:MOCK_QUEUE,Env:MOCK_MAP,Env:MOCK_LCU_PORT,Env:MOCK_LEVEL,Env:MOCK_DEAD,Env:MOCK_LOCALE,Env:MAYHEM_TEST_FRAME -ErrorAction SilentlyContinue
+  Remove-Item Env:OPEN_OPGG_LCU_LOCKFILE,Env:OPEN_OPGG_LIVE_URL,Env:OPEN_OPGG_MAYHEM_TEST_WINDOW -ErrorAction SilentlyContinue
+}

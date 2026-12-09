@@ -19,6 +19,7 @@ pub struct Lcu {
     pub champion_id: i64,
     pub queue_id: i64,
     pub map_id: String,
+    pub client_locale: String,
     pub position: String,
     pub solo_rank: String,
     pub running: bool,
@@ -41,6 +42,7 @@ impl Lcu {
             champion_id: 0,
             queue_id: 0,
             map_id: String::new(),
+            client_locale: "en_US".into(),
             position: String::new(),
             solo_rank: String::new(),
             running: false,
@@ -140,6 +142,12 @@ impl Lcu {
         if let Ok(phase) = self.get_json("/lol-gameflow/v1/gameflow-phase").await {
             if let Some(text) = phase.as_str() {
                 self.phase = text.to_string();
+            }
+        }
+
+        if let Ok(locale) = self.get_json("/riotclient/region-locale").await {
+            if let Some(text) = locale.get("locale").and_then(|value| value.as_str()) {
+                self.client_locale = text.to_string();
             }
         }
 
@@ -361,6 +369,13 @@ fn candidate_lockfiles() -> Vec<PathBuf> {
 }
 
 pub fn discover_lockfile() -> Option<Lockfile> {
+    /* Test/CI override: point the client at a mock LCU without touching the
+    user's League installation. */
+    if let Ok(path) = std::env::var("OPEN_OPGG_LCU_LOCKFILE") {
+        if let Some(lock) = read_lockfile(Path::new(&path)) {
+            return Some(lock);
+        }
+    }
     let mut sys = System::new();
     sys.refresh_processes(ProcessesToUpdate::All, true);
     for process in sys.processes().values() {

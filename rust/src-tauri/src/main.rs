@@ -3,6 +3,7 @@
 mod auto;
 mod champion;
 mod lcu;
+mod mayhem;
 mod member;
 mod overlay;
 mod store;
@@ -59,6 +60,8 @@ struct AppState {
     live_status: Mutex<Value>,
     auto: Mutex<auto::AutoTracker>,
     last_status: Mutex<String>,
+    mayhem_catalog: Mutex<Option<(String, Vec<mayhem::Augment>)>>,
+    mayhem_event: Mutex<Option<Value>>,
     member: member::CookieJar,
     geo: Mutex<Geo>,
     overlay_enabled: AtomicBool,
@@ -87,6 +90,8 @@ impl AppState {
             live_status: Mutex::new(json!({})),
             auto: Mutex::new(auto::AutoTracker::new()),
             last_status: Mutex::new(String::new()),
+            mayhem_catalog: Mutex::new(None),
+            mayhem_event: Mutex::new(None),
             member: member::CookieJar::load(),
             geo: Mutex::new(Geo::default()),
             overlay_enabled: AtomicBool::new(true),
@@ -160,7 +165,86 @@ fn status_map(state: &AppState) -> Value {
             map.insert(key.clone(), value.clone());
         }
     }
+    if let Some(event) = state.mayhem_event.lock().unwrap().clone() {
+        if let Some(map) = map.as_object_mut() {
+            map.insert("lol:mayhem.gepEvent".into(), event);
+            map.insert("lol:mayhem.gepConfirmed".into(), json!(true));
+        }
+    }
     Value::Object(map.as_object().cloned().unwrap_or_default())
+}
+
+fn opgg_locale(locale: &str) -> String {
+    let lower = locale.to_lowercase();
+    if lower.starts_with("zh-cn") || lower.starts_with("zh_cn") {
+        return "zh_CN".into();
+    }
+    if lower.starts_with("zh-tw") || lower.starts_with("zh_tw") {
+        return "zh_TW".into();
+    }
+    let language = lower.split(|c| c == '_' || c == '-').next().unwrap_or("en");
+    match language {
+        "ko" | "kr" => "ko_KR",
+        "ja" | "jp" => "ja_JP",
+        "sc" => "zh_CN",
+        "tc" => "zh_TW",
+        "fr" => "fr_FR",
+        "de" => "de_DE",
+        "es" => "es_ES",
+        "it" => "it_IT",
+        "pl" => "pl_PL",
+        "pt" => "pt_BR",
+        "ru" => "ru_RU",
+        "tr" => "tr_TR",
+        "ar" => "ar_SA",
+        "th" => "th_TH",
+        "vi" => "vi_VN",
+        "id" => "id_ID",
+        "nl" => "nl_NL",
+        _ => "en_US",
+    }
+    .to_string()
+}
+
+async fn mayhem_catalog_for(
+    state: &AppState,
+    locale: &str,
+) -> Result<Vec<mayhem::Augment>, String> {
+    let localized = opgg_locale(locale);
+    let mut catalog = mayhem::fetch_catalog(&state.http, "en_US").await?;
+    if localized != "en_US" {
+        if let Ok(local) = mayhem::fetch_catalog(&state.http, &localized).await {
+            catalog.extend(local);
+        }
+    }
+    Ok(catalog)
+}
+
+async fn mayhem_catalog(state: &AppState) -> Result<Vec<mayhem::Augment>, String> {
+    /* The game card titles use the League client language, not the OP.GG
+    settings language. The LCU reports it as fr_FR/ko_KR/...; fall back to
+    the app locale when the client is not connected. */
+    let locale = {
+        let lcu = state.lcu.lock().unwrap();
+        if lcu.client_locale.is_empty() {
+            state
+                .store
+                .lock()
+                .unwrap()
+                .get_str("i18n")
+                .unwrap_or_else(|| "en".into())
+        } else {
+            lcu.client_locale.clone()
+        }
+    };
+    if let Some((cached_locale, catalog)) = state.mayhem_catalog.lock().unwrap().clone() {
+        if cached_locale == locale {
+            return Ok(catalog);
+        }
+    }
+    let catalog = mayhem_catalog_for(state, &locale).await?;
+    *state.mayhem_catalog.lock().unwrap() = Some((locale, catalog.clone()));
+    Ok(catalog)
 }
 
 fn bootstrap_js(state: &AppState) -> String {
@@ -327,6 +411,7 @@ fn create_overlay_window(app: &AppHandle, state: &AppState) -> tauri::Result<Web
             .additional_browser_args(&args)
             .build()?;
     let _ = window.set_ignore_cursor_events(true);
+    set_webview_memory_target(&window, true);
     let _ = overlay::reset_overlay(&window);
     append_log(&format!(
         "create_overlay built label={} windows={:?}",
@@ -577,6 +662,265 @@ async fn detect_geo(app: AppHandle) {
     }
 }
 
+fn clear_mayhem_event(app: &AppHandle) {
+    if let Some(state) = app.try_state::<AppState>() {
+        *state.mayhem_event.lock().unwrap() = None;
+    }
+    let _ = app.emit(
+        "opgg-push",
+        json!({
+            "channel": "__status",
+            "data": {
+                "lol:mayhem.gepEvent": null,
+                "lol:mayhem.gepConfirmed": null
+            }
+        }),
+    );
+}
+
+fn publish_mayhem(app: &AppHandle, state: &AppState, hits: &[mayhem::Hit]) {
+    let locale = state
+        .store
+        .lock()
+        .unwrap()
+        .get_str("i18n")
+        .unwrap_or_else(|| "en".into());
+    let event = mayhem::event(hits, &locale);
+    *state.mayhem_event.lock().unwrap() = Some(event.clone());
+    let _ = app.emit(
+        "opgg-push",
+        json!({
+            "channel": "__status",
+            "data": {
+                "lol:mayhem.gepEvent": event,
+                "lol:mayhem.gepConfirmed": true
+            }
+        }),
+    );
+}
+
+/// Watches Mayhem level-ups, captures the game client without the overlay on
+/// top, OCRs the three augment titles and publishes the official
+/// `lol:mayhem.gepEvent` status. No game-process access.
+async fn mayhem_watch(app: AppHandle) {
+    let warm_locale = {
+        let state = app.state::<AppState>();
+        let lcu = state.lcu.lock().unwrap();
+        if lcu.client_locale.is_empty() {
+            "en_US".to_string()
+        } else {
+            lcu.client_locale.clone()
+        }
+    };
+    if let Err(error) = mayhem::warm(&warm_locale) {
+        append_log(&format!("mayhem: OCR warm-up failed: {error}"));
+    } else {
+        append_log("mayhem: OCR engine ready");
+    }
+    append_log("mayhem: watcher ready");
+    /* Blind verification hook: no League client required. The named test
+    window is captured and OCR'd once, through the exact production path. */
+    if let Ok(title) = std::env::var("OPEN_OPGG_MAYHEM_TEST_HOOK") {
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        if let Ok((x, y, width, height)) = mayhem::window_screen_rect(&title) {
+            if let Ok(frame) = mayhem::capture_rect(x, y, width, height) {
+                let test_locale = {
+                    let state = app.state::<AppState>();
+                    let lcu = state.lcu.lock().unwrap();
+                    lcu.client_locale.clone()
+                };
+                if let Ok(lines) = mayhem::recognize(&frame, &test_locale) {
+                    let catalog = {
+                        let state = app.state::<AppState>();
+                        mayhem_catalog(&state).await.unwrap_or_default()
+                    };
+                    let hits = mayhem::detect(&lines, &catalog);
+                    append_log(&format!(
+                        "mayhem: test window OCR lines={} hits={}",
+                        lines.len(),
+                        hits.len()
+                    ));
+                    if hits.len() >= 3 {
+                        let state = app.state::<AppState>();
+                        publish_mayhem(&app, &state, &hits);
+                        append_log("mayhem: test window published");
+                    }
+                }
+            }
+        } else {
+            append_log(&format!("mayhem: test window not found: {title}"));
+        }
+    }
+
+    let mut last_level = 0i64;
+    let mut pending_level = 0i64;
+    let mut was_dead = false;
+    let mut event_active = false;
+    let mut capture_until: Option<Instant> = None;
+    let mut next_ocr = Instant::now();
+
+    loop {
+        let state = app.state::<AppState>();
+        let (phase, queue, map_id, client_locale) = {
+            let lcu = state.lcu.lock().unwrap();
+            (
+                lcu.phase.clone(),
+                lcu.queue_id,
+                lcu.map_id.clone(),
+                lcu.client_locale.clone(),
+            )
+        };
+        let mayhem_map =
+            map_id.eq_ignore_ascii_case("KIWI") || map_id.eq_ignore_ascii_case("KIWI_JADE");
+        let mayhem = queue == 2400 || queue == 2450 || mayhem_map;
+
+        if phase != "InProgress" || !mayhem {
+            if event_active {
+                clear_mayhem_event(&app);
+                event_active = false;
+            }
+            last_level = 0;
+            pending_level = 0;
+            was_dead = false;
+            capture_until = None;
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            continue;
+        }
+
+        let (level, dead) = {
+            let live = state.live_status.lock().unwrap();
+            let level = live
+                .get("lol:game:live:active_player")
+                .and_then(|player| player.get("level"))
+                .and_then(|value| value.as_i64())
+                .unwrap_or(0);
+            let active_name = live
+                .get("lol:game:live:active_player")
+                .and_then(|player| {
+                    player
+                        .get("summonerName")
+                        .or_else(|| player.get("riotIdGameName"))
+                })
+                .and_then(|value| value.as_str());
+            let dead = live
+                .get("lol:game:live:player_list")
+                .and_then(|value| value.as_array())
+                .and_then(|players| {
+                    players.iter().find(|player| {
+                        let name = player
+                            .get("summonerName")
+                            .or_else(|| player.get("riotIdGameName"))
+                            .and_then(|value| value.as_str());
+                        name.is_some() && name == active_name
+                    })
+                })
+                .and_then(|player| player.get("isDead"))
+                .and_then(|value| value.as_bool())
+                .unwrap_or(false);
+            (level, dead)
+        };
+
+        /* ARAM: Mayhem offers augments at spawn and at levels 7, 11 and 15.
+        The first screen is reported as level 1 or 3 depending on the
+        patch, so both open a capture window. Later screens only appear
+        while the player is dead. */
+        let augment_level = matches!(level, 1 | 3 | 7 | 11 | 15);
+        if augment_level && level != last_level {
+            last_level = level;
+            pending_level = level;
+            capture_until = None;
+            append_log(&format!("mayhem: level {level}, augment pending"));
+        }
+
+        let need_capture = pending_level > 0 && (pending_level == 1 || pending_level == 3 || dead);
+        let now = Instant::now();
+        let window_open = capture_until
+            .map(|deadline| now <= deadline)
+            .unwrap_or(false);
+        if need_capture && !window_open {
+            capture_until = Some(now + Duration::from_secs(6));
+            next_ocr = now + Duration::from_millis(600);
+            append_log(&format!(
+                "mayhem: level {pending_level} capture window (dead={dead})"
+            ));
+        }
+        if !need_capture {
+            capture_until = None;
+        }
+        was_dead = dead;
+
+        if pending_level > 0
+            && capture_until
+                .map(|deadline| now <= deadline)
+                .unwrap_or(false)
+            && now >= next_ocr
+        {
+            next_ocr = now + Duration::from_secs(2);
+            let had_overlay = state.overlay_visible.load(Ordering::Relaxed);
+            if had_overlay {
+                if let Some(overlay) = app.get_webview_window("overlay") {
+                    let _ = overlay.hide();
+                }
+                tokio::time::sleep(Duration::from_millis(180)).await;
+            }
+
+            let frame = if let Ok(title) = std::env::var("OPEN_OPGG_MAYHEM_TEST_WINDOW") {
+                mayhem::window_screen_rect(&title)
+                    .and_then(|(x, y, width, height)| mayhem::capture_rect(x, y, width, height))
+                    .ok()
+            } else {
+                overlay::find_league_window().and_then(|hwnd| {
+                    overlay::league_client_rect(hwnd).and_then(|rect| {
+                        mayhem::capture_rect(rect.x, rect.y, rect.width, rect.height).ok()
+                    })
+                })
+            };
+
+            if had_overlay {
+                if let Some(overlay) = app.get_webview_window("overlay") {
+                    /* Geometry does not change while the HUD is hidden for a
+                    capture; re-docking here used to scan every window and
+                    delayed the OCR by several seconds. */
+                    let _ = overlay::show_no_activate(&overlay);
+                }
+            }
+
+            if let Some(frame) = frame {
+                match mayhem::recognize(&frame, &client_locale) {
+                    Ok(lines) => {
+                        let catalog = mayhem_catalog(&state).await.unwrap_or_default();
+                        let hits = mayhem::detect(&lines, &catalog);
+                        append_log(&format!(
+                            "mayhem: OCR level={level} locale={client_locale} catalog={} lines={:?} hits={}",
+                            catalog.len(),
+                            lines.iter().map(|line| line.text.as_str()).collect::<Vec<_>>(),
+                            hits.len()
+                        ));
+                        if hits.len() >= 3 {
+                            publish_mayhem(&app, &state, &hits);
+                            std::thread::spawn(trim_working_set);
+                            event_active = true;
+                            pending_level = 0;
+                            capture_until = None;
+                            append_log(&format!(
+                                "mayhem: published {}",
+                                hits.iter()
+                                    .map(|hit| hit.name.as_str())
+                                    .collect::<Vec<_>>()
+                                    .join(" | ")
+                            ));
+                        }
+                    }
+                    Err(error) => append_log(&format!("mayhem: OCR failed: {error}")),
+                }
+            }
+        }
+
+        let delay = if event_active { 1500 } else { 500 };
+        tokio::time::sleep(Duration::from_millis(delay)).await;
+    }
+}
+
 async fn poll_lcu(app: AppHandle) {
     loop {
         let state = app.state::<AppState>();
@@ -593,6 +937,7 @@ async fn poll_lcu(app: AppHandle) {
             lcu.champion_id = snapshot.champion_id;
             lcu.queue_id = snapshot.queue_id;
             lcu.map_id = snapshot.map_id.clone();
+            lcu.client_locale = snapshot.client_locale.clone();
             lcu.position = snapshot.position.clone();
             lcu.solo_rank = snapshot.solo_rank.clone();
             lcu.last_ready_check = snapshot.last_ready_check.clone();
@@ -746,11 +1091,9 @@ async fn poll_lcu(app: AppHandle) {
 
         if snapshot.phase == "InProgress" {
             let client = { state.lcu.lock().unwrap().client.clone() };
-            if let Ok(response) = client
-                .get("https://127.0.0.1:2999/liveclientdata/allgamedata")
-                .send()
-                .await
-            {
+            let live_url = std::env::var("OPEN_OPGG_LIVE_URL")
+                .unwrap_or_else(|_| "https://127.0.0.1:2999/liveclientdata/allgamedata".into());
+            if let Ok(response) = client.get(&live_url).send().await {
                 if let Ok(value) = response.json::<Value>().await {
                     let game_time = value
                         .pointer("/gameData/gameTime")
@@ -1222,6 +1565,95 @@ async fn opgg_invoke(
         "recorder:list-videos" => Ok(json!([])),
         "recorder:get-latest-video" => Ok(Value::Null),
         "recorder:get-target-source" => Ok(Value::Null),
+        "mayhem:catalog" => {
+            let catalog = mayhem_catalog(&state).await?;
+            Ok(json!({
+                "count": catalog.len(),
+                "sample": catalog.iter().take(3).map(|a| json!({"id": a.id, "key": a.key, "name": a.name})).collect::<Vec<_>>()
+            }))
+        }
+        "mayhem:ocr-image" => {
+            let path = arg_at(&args, 0)
+                .and_then(|v| v.as_str().map(str::to_owned))
+                .ok_or_else(|| "image path is required".to_string())?;
+            let locale = arg_at(&args, 1)
+                .and_then(|v| v.as_str().map(str::to_owned))
+                .unwrap_or_else(|| state.lcu.lock().unwrap().client_locale.clone());
+            let lines = mayhem::recognize_image(&path, &locale)?;
+            let catalog = mayhem_catalog_for(&state, &locale).await?;
+            let hits = mayhem::detect(&lines, &catalog);
+            Ok(json!({
+                "lines": lines.iter().map(|line| line.text.clone()).collect::<Vec<_>>(),
+                "matches": hits,
+                "event": mayhem::event(&hits, &locale)
+            }))
+        }
+        "mayhem:ocr-screen" => {
+            let frame = mayhem::capture_primary()?;
+            let locale = state.lcu.lock().unwrap().client_locale.clone();
+            let lines = mayhem::recognize(&frame, &locale)?;
+            let catalog = mayhem_catalog(&state).await?;
+            let hits = mayhem::detect(&lines, &catalog);
+            Ok(json!({
+                "width": frame.width,
+                "height": frame.height,
+                "lines": lines.iter().map(|line| line.text.clone()).collect::<Vec<_>>(),
+                "matches": hits,
+                "event": mayhem::event(&hits, &locale)
+            }))
+        }
+        "mayhem:ocr-rect" => {
+            let rect = arg_at(&args, 0).unwrap_or(Value::Null);
+            let x = rect.get("x").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
+            let y = rect.get("y").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
+            let width = rect.get("width").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
+            let height = rect.get("height").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
+            let frame = mayhem::capture_rect(x, y, width, height)?;
+            let locale = state.lcu.lock().unwrap().client_locale.clone();
+            let lines = mayhem::recognize(&frame, &locale)?;
+            let catalog = mayhem_catalog(&state).await?;
+            let hits = mayhem::detect(&lines, &catalog);
+            Ok(json!({
+                "width": frame.width,
+                "height": frame.height,
+                "lines": lines.iter().map(|line| line.text.clone()).collect::<Vec<_>>(),
+                "matches": hits,
+                "event": mayhem::event(&hits, &locale)
+            }))
+        }
+        "mayhem:event" => Ok(state
+            .mayhem_event
+            .lock()
+            .unwrap()
+            .clone()
+            .unwrap_or(Value::Null)),
+        "mayhem:push" => {
+            let event = arg_at(&args, 0).unwrap_or(Value::Null);
+            let _ = app.emit(
+                "opgg-push",
+                json!({
+                    "channel": "__status",
+                    "data": {
+                        "lol:mayhem.gepEvent": event,
+                        "lol:mayhem.gepConfirmed": true
+                    }
+                }),
+            );
+            Ok(json!(true))
+        }
+        "mayhem:clear" => {
+            let _ = app.emit(
+                "opgg-push",
+                json!({
+                    "channel": "__status",
+                    "data": {
+                        "lol:mayhem.gepEvent": null,
+                        "lol:mayhem.gepConfirmed": null
+                    }
+                }),
+            );
+            Ok(json!(true))
+        }
         _ => Ok(Value::Null),
     }
 }
@@ -1451,6 +1883,9 @@ fn main() {
 
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(poll_lcu(handle));
+
+            let handle = app.handle().clone();
+            tauri::async_runtime::spawn(mayhem_watch(handle));
 
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(detect_geo(handle));
