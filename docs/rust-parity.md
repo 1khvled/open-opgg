@@ -81,12 +81,15 @@ once the Rust bridge answers its calls.
 - [x] global hotkeys
 - [x] dock to League window (overlay.rs)
 - [x] per-game HUD data push (champions payload verified on overlay; native injection separate)
-- [x] official overlay panels render: gold diff, augment tier, bench, item/skill shells
+- [x] official overlay panels render: gold diff, benchmark, augment tier,
+      item build (3 real items) and skill (icon after level-4 refresh)
 - [x] official status contract: app.status() nested keys + statusWatch("set", {key,value})
 - [x] full-screen overlay fitted to the League game window (primary monitor fallback)
 - [x] auto show on InProgress, auto hide when the game ends
 - [x] three augment-choice cards render from a mock lol:mayhem.gepEvent
 - [x] live OCR source for the offered augments (Windows OCR + 276-card catalog)
+- [x] champion item build pushed to stratumLolItemBuildV3
+- [x] skill order pushed through lol-skill-data and re-sent on level change
 - [x] augment levels 1/3, 7, 11, 15, death-gated after the first screen
 - [x] OCR watcher caches the event and restores it if the overlay is recreated
 - [x] BitBlt capture with a Windows Graphics Capture fallback for black
@@ -110,8 +113,8 @@ once the Rust bridge answers its calls.
 
 ## Distribution
 
-- [x] NSIS installer: target/release/bundle/nsis/Open OP.GG_2.2.1_x64-setup.exe
-  (11,903,102 bytes, SHA256 AFFEC15F...8F612F); installed 2.2.1 verified
+- [x] NSIS installer: target/release/bundle/nsis/Open OP.GG_2.2.2_x64-setup.exe
+  (11,904,372 bytes, SHA256 7E1CB96D...B716AC); installed 2.2.2 verified
 - [ ] portable build
 - [x] app icon and metadata
 - [x] headless smoke test (routes, overlay, memory)
@@ -135,8 +138,9 @@ once the Rust bridge answers its calls.
 - WGC forced path: `mayhem-smoke.ps1 -Wgc` -> `HUD_OK`, `AUTO_HIDE_OK`.
 - Production watcher + forced WGC on the real frame (`mayhem-smoke.ps1
   -Real`): Growth Spurt/Dawnbringer's Resolve/Recursion cards; gold diff,
-  benchmark (CS/Min + Gold/Min) and augment panels true; `AUTO_HIDE_OK`;
-  233.5 MB release / 239.8 MB installed.
+  benchmark (CS/Min + Gold/Min), augment, item build (3 icons) and skill
+  (1 visible icon after level-4 refresh) panels true; `AUTO_HIDE_OK`;
+  280.6 MB release / 283.6 MB installed.
 - Scripts: `rust/tools/mayhem-smoke.ps1` (en_US default, `-Locale fr_FR`,
   `-Wgc`, `-Real`) and `rust/tools/mayhem-real-frame.ps1`.
 

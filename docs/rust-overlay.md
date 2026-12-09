@@ -64,7 +64,10 @@ the cards from the screen:
    on the game window instead; WGC reads the composed DirectX surface and does
    not need the desktop DC. A `OPEN_OPGG_MAYHEM_FORCE_WGC` test switch forces
    that path without a fullscreen game.
-3. The built-in Windows OCR engine for the **League client locale** (from
+3. The champion build feed publishes `stratumLolItemBuildV3` (core item ids)
+   and the `lol-skill-data` order from the OP.GG champion payload; the order is
+   re-sent when the champion level changes so the skill panel can open its next
+   slot. The built-in Windows OCR engine for the **League client locale** (from
    `/riotclient/region-locale`, e.g. fr-FR, cached per locale) reads the frame.
    Only title-sized words (>= 12 px) are matched against the 276-entry
    `lol-api-champion.op.gg/api/meta/aram-augments` catalog in English **and**
@@ -112,15 +115,18 @@ still works).
   `mayhem-real-frame.png` fullscreen, forces WGC, and runs the actual watcher.
   Cards: Growth Spurt (D), Dawnbringer's Resolve (E), Recursion (S). Panels:
   gold diff, benchmark (CS/Min + Gold/Min) and augment catalog all true;
-  `AUTO_HIDE_OK`. 233.5 MB release / 239.8 MB installed. Screenshots:
-  `official-overlay-real.png` and `official-overlay-real-composite.png`.
-  Item/skill shells still need a live champion build feed; the real-frame mock
-  covers the always-on panels.
+  `AUTO_HIDE_OK`. The item panel renders the champion's three recommended
+  items (store `stratumLolItemBuildV3`), and the skill panel shows a skill
+  icon after the level-4 next-ability refresh. 280.6 MB release / 283.6 MB
+  installed with the item/skill feed. Screenshots: `official-overlay-real.png` and
+  `official-overlay-real-composite.png`.
 - French client locale (fr_FR): cards render as "Détermination du titan",
   "Super-inventeur", "Retour aux bases"; smoke `HUD_OK`, `AUTO_HIDE_OK`.
 - Release 2.2.1: HUD `cards:true`, `AUTO_HIDE_OK`, working set trimmed to
   145.6 MB / 8 processes (English BitBlt), 263.7 MB (French) and 155.6 MB
   (forced WGC); the installed 2.2.1 French build passes at 241.8 MB.
+- Release 2.2.2: item/skill feed active; real-frame WGC smoke shows
+  `itemIcons:3`, `skillVisible:1`, 280.6 MB release / 283.6 MB installed.
 - WGC forced path: `mayhem-smoke.ps1 -Wgc` -> `HUD_OK`, `AUTO_HIDE_OK`.
 - `mayhem-smoke.ps1 -Locale fr_FR` covers the localized path; the English
   default remains `en_US`.

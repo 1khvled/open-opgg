@@ -62,6 +62,8 @@ struct AppState {
     last_status: Mutex<String>,
     mayhem_catalog: Mutex<Option<(String, Vec<mayhem::Augment>)>>,
     mayhem_event: Mutex<Option<Value>>,
+    last_skill_order: Mutex<Option<Value>>,
+    last_skill_level: Mutex<i64>,
     member: member::CookieJar,
     geo: Mutex<Geo>,
     overlay_enabled: AtomicBool,
@@ -92,6 +94,8 @@ impl AppState {
             last_status: Mutex::new(String::new()),
             mayhem_catalog: Mutex::new(None),
             mayhem_event: Mutex::new(None),
+            last_skill_order: Mutex::new(None),
+            last_skill_level: Mutex::new(0),
             member: member::CookieJar::load(),
             geo: Mutex::new(Geo::default()),
             overlay_enabled: AtomicBool::new(true),
@@ -498,6 +502,11 @@ fn replay_overlay_state(app: &AppHandle) {
             "opgg-push",
             json!({ "channel": "__status", "data": status }),
         );
+
+        let data = state.last_champion.lock().unwrap().clone();
+        if let Some(data) = data {
+            publish_build_data(&app, &state, &data);
+        }
     });
 }
 
@@ -700,6 +709,59 @@ fn clear_mayhem_event(app: &AppHandle) {
             }
         }),
     );
+}
+
+/// Push the champion's recommended items and skill order into the official
+/// overlay's own stores. The renderer reads stratumLolItemBuildV3 for the
+/// item panel and listens for lol-skill-data for the skill panel; it does not
+/// derive them from the status map.
+fn publish_build_data(app: &AppHandle, state: &AppState, data: &Value) {
+    if !data.is_object() {
+        return;
+    }
+    let ids = data
+        .pointer("/core_items/0/ids")
+        .or_else(|| data.pointer("/starter_items/0/ids"))
+        .and_then(|value| value.as_array())
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| item.as_i64())
+                .map(|item| item.to_string())
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    if !ids.is_empty() {
+        let value = ids.join(",");
+        state
+            .store
+            .lock()
+            .unwrap()
+            .set("stratumLolItemBuildV3".into(), json!(value));
+        let _ = app.emit(
+            "opgg-push",
+            json!({
+                "channel": "__store",
+                "key": "stratumLolItemBuildV3",
+                "value": value
+            }),
+        );
+        let _ = app.emit(
+            "opgg-push",
+            json!({
+                "channel": "__store",
+                "key": "stratumLolItemBuildV3SelectedIndex",
+                "value": 0
+            }),
+        );
+    }
+    if let Some(order) = data.pointer("/skills/0/order") {
+        *state.last_skill_order.lock().unwrap() = Some(order.clone());
+        let _ = app.emit(
+            "opgg-push",
+            json!({ "channel": "lol-skill-data", "data": order }),
+        );
+    }
 }
 
 fn publish_mayhem(app: &AppHandle, state: &AppState, hits: &[mayhem::Hit]) {
@@ -1066,6 +1128,11 @@ async fn poll_lcu(app: AppHandle) {
                             "opgg-push",
                             json!({ "channel": "champions", "data": event }),
                         );
+                        publish_build_data(
+                            &app,
+                            &state,
+                            payload.get("data").unwrap_or(&Value::Null),
+                        );
                     }
                 }
             }
@@ -1198,6 +1265,35 @@ async fn poll_lcu(app: AppHandle) {
                 "opgg-push",
                 json!({ "channel": "__status", "data": status }),
             );
+        }
+
+        /* The skill panel keys its visibility on the next ability level, so
+        the order sent at level 3 is not enough once level 4 opens the next
+        slot. Re-send it on every champion-level change. */
+        let skill_level = state
+            .live_status
+            .lock()
+            .unwrap()
+            .get("lol:game:live:active_player")
+            .and_then(|player| player.get("level"))
+            .and_then(|value| value.as_i64())
+            .unwrap_or(0);
+        let level_changed = {
+            let mut last = state.last_skill_level.lock().unwrap();
+            if *last != skill_level {
+                *last = skill_level;
+                true
+            } else {
+                false
+            }
+        };
+        if level_changed && skill_level > 0 {
+            if let Some(order) = state.last_skill_order.lock().unwrap().clone() {
+                let _ = app.emit(
+                    "opgg-push",
+                    json!({ "channel": "lol-skill-data", "data": order }),
+                );
+            }
         }
 
         let delay = if ok { 1000 } else { 3000 };

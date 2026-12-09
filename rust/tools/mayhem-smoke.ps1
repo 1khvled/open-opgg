@@ -53,11 +53,25 @@ try {
   if ($hud -notmatch [regex]::Escape($expected)) { throw "Mayhem OCR HUD did not render the three cards: $hud" }
   "HUD_OK $hud"
 
+  # The skill panel needs a next ability level; level 3 with three ability
+  # points makes it null. Nudge the mock to level 4 after the cards are up.
+  curl.exe -s -k 'https://127.0.0.1:29999/__state?level=4' | Out-Null
+  Start-Sleep -Seconds 2
+
   $panels = node (Join-Path $PSScriptRoot 'cdp-overlay-eval.mjs') ('@' + (Join-Path $PSScriptRoot 'overlay-panels.js'))
   "PANELS $panels"
   if ($panels -notmatch 'objets') { throw 'gold-diff panel missing' }
   if ($panels -notmatch 'Augmentation') { throw 'augment panel missing' }
   if ($panels -notmatch 'CS/Min') { throw 'benchmark panel missing' }
+
+  $panelObject = $null
+  try { $panelObject = ($panels | ConvertFrom-Json) | ConvertFrom-Json } catch {}
+  if (-not $panelObject -or [int]$panelObject.itemIcons -lt 3) {
+    throw "item-build panel did not render the champion's items: $panels"
+  }
+  if (-not $panelObject -or [int]$panelObject.skillVisible -lt 1) {
+    throw "skill panel did not render a skill icon: $panels"
+  }
 
   $procs = Get-CimInstance Win32_Process
   $ids = New-Object System.Collections.Generic.HashSet[int]

@@ -23,6 +23,8 @@ network; it is an Electron floor, not a full-UI number.
 | Rust 2.2.1 installed, French OCR smoke | 8 | 241.8 MB | - | - |
 | Rust 2.2.1, real frame + forced WGC watcher | 8 | 233.5 MB | - | - |
 | Rust 2.2.1 installed, real frame + WGC | 8 | 239.8 MB | - | - |
+| Rust 2.2.2, real frame + WGC + item/skill feed | 8 | 280.6 MB | - | - |
+| Rust 2.2.2 installed, same | 8 | 283.6 MB | - | - |
 | Electron minimal harness + same renderer | 4 | 424.8 MB | 421.6 MB | 0.59 % |
 | Electron OP.GG, loading/error | 14 | 510.2 MB | 309.5 MB | 5.31 % |
 
@@ -38,9 +40,8 @@ Notes:
   Rust and WebView2 process tree, triggered by the main window losing focus.
   Pages fault back in on demand.
 
-Release build 2.2.1: 3 min 54 s, NSIS installer 11,903,102 bytes
-(Open OP.GG_2.2.1_x64-setup.exe, SHA256 AFFEC15F...8F612F). The extra build
-time is the Windows Graphics Capture dependency.
+Release build 2.2.2: 2 min 38 s, NSIS installer 11,904,372 bytes
+(Open OP.GG_2.2.2_x64-setup.exe, SHA256 7E1CB96D...B716AC).
 
 The 2.2.1 Mayhem smoke runs the OCR watcher against a mock LCU, renders the
 three augment cards, then auto-hides the overlay: 145.6 MB / 8 processes in
@@ -48,7 +49,9 @@ English (BitBlt), 263.7 MB in French, 155.6 MB with forced WGC, and 241.8 MB
 for the installed French build after the post-publish working-set trim. All
 remain below the 510 MB Electron floor. The real-frame WGC watcher measured
 233.5 MB (release) and 239.8 MB (installed) while rendering the three real
-cards and the gold/benchmark/augment panels.
+cards and the gold/benchmark/augment panels. With the item/skill feed (2.2.2)
+the same real-frame WGC smoke measured 280.6 MB release / 283.6 MB installed,
+with 3 item icons and a visible skill icon.
 
 Electron same-renderer harness: Electron 33.2.1, BrowserWindow 1280x720
 show:false, webSecurity:false, backgroundThrottling:false, loading the same
