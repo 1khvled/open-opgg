@@ -106,6 +106,7 @@ once the Rust bridge answers its calls.
 ## Distribution
 
 - [x] NSIS installer: target/release/bundle/nsis/Open OP.GG_2.1.0_x64-setup.exe
+  (11,856,896 bytes, SHA256 5EF8CCA5...8C831227); installed 2.1.0 verified
 - [ ] portable build
 - [x] app icon and metadata
 - [x] headless smoke test (routes, overlay, memory)

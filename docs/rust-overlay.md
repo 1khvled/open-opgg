@@ -75,6 +75,11 @@ A  Back To Basics     Choix fiable       46/198
 
 Screenshot: `docs/verify/official-overlay-mock.png`.
 
+The same assertion runs against the **installed** 2.1.0 build
+(`%LOCALAPPDATA%\Open OP.GG\open-opgg.exe`): root 28,402, `cards:true`, and
+no `open-opgg` process left after the test. `tools/headless-smoke.ps1` repeats
+it automatically and reports 266.0 MB / 8 processes after closing the overlay.
+
 ## Mayhem augment choices
 
 The renderer reads `lol:mayhem.gepEvent` (three matches with `id`, `key`,
