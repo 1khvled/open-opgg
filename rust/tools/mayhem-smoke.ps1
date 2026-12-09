@@ -1,4 +1,4 @@
-param([string]$Exe = '', [string]$Locale = 'en_US', [switch]$Wgc)
+param([string]$Exe = '', [string]$Locale = 'en_US', [switch]$Wgc, [switch]$Real)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 $mockDir = Join-Path $root 'rust\tools\mock-lcu'
@@ -25,8 +25,8 @@ try {
   $env:MOCK_LEVEL = '3'
   $env:MOCK_DEAD = 'false'
   $env:MOCK_LOCALE = $Locale
-  $env:MAYHEM_TEST_FRAME = if ($Locale -like 'fr*') { 'fr' } else { 'en' }
-  if ($Wgc) { $env:OPEN_OPGG_MAYHEM_FORCE_WGC = '1' } else { Remove-Item Env:OPEN_OPGG_MAYHEM_FORCE_WGC -ErrorAction SilentlyContinue }
+  $env:MAYHEM_TEST_FRAME = if ($Real) { 'real' } elseif ($Locale -like 'fr*') { 'fr' } else { 'en' }
+  if ($Wgc -or $Real) { $env:OPEN_OPGG_MAYHEM_FORCE_WGC = '1' } else { Remove-Item Env:OPEN_OPGG_MAYHEM_FORCE_WGC -ErrorAction SilentlyContinue }
   $server = Start-Process -FilePath node -ArgumentList (Join-Path $mockDir 'server.mjs') -PassThru
   Start-Sleep -Seconds 2
 
@@ -49,9 +49,15 @@ try {
     try { $hud = node (Join-Path $PSScriptRoot 'cdp-overlay-eval.mjs') ('@' + (Join-Path $PSScriptRoot 'overlay-assert.js')) 2>$null } catch { $hud = $null }
     if ($hud -match "Titan's Resolve") { break }
   }
-  $expected = if ($Locale -like 'fr*') { 'termination' } else { "Titan's Resolve" }
+  $expected = if ($Real) { 'Growth Spurt' } elseif ($Locale -like 'fr*') { 'termination' } else { "Titan's Resolve" }
   if ($hud -notmatch [regex]::Escape($expected)) { throw "Mayhem OCR HUD did not render the three cards: $hud" }
   "HUD_OK $hud"
+
+  $panels = node (Join-Path $PSScriptRoot 'cdp-overlay-eval.mjs') ('@' + (Join-Path $PSScriptRoot 'overlay-panels.js'))
+  "PANELS $panels"
+  if ($panels -notmatch 'objets') { throw 'gold-diff panel missing' }
+  if ($panels -notmatch 'Augmentation') { throw 'augment panel missing' }
+  if ($panels -notmatch 'CS/Min') { throw 'benchmark panel missing' }
 
   $procs = Get-CimInstance Win32_Process
   $ids = New-Object System.Collections.Generic.HashSet[int]
@@ -72,7 +78,7 @@ try {
     if ($g) { $ws += $g.WorkingSet64 }
   }
   "WORKING_SET_MB=$([math]::Round($ws / 1MB, 1)) PROCS=$($ids.Count)"
-  $shotName = if ($Locale -like 'fr*') { 'official-overlay-ocr-fr.png' } else { 'official-overlay-ocr.png' }
+  $shotName = if ($Real) { 'official-overlay-real.png' } elseif ($Locale -like 'fr*') { 'official-overlay-ocr-fr.png' } else { 'official-overlay-ocr.png' }
   $shot = Join-Path $root ('docs\verify\' + $shotName)
   node (Join-Path $PSScriptRoot 'cdp-screenshot.mjs') $shot
 

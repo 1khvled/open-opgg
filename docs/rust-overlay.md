@@ -108,6 +108,14 @@ still works).
   https://hexgate.app/blog/aram-mayhem-overlay
 - **WGC path**: `mayhem-smoke.ps1 -Wgc` forces Windows Graphics Capture on the
   synthetic window; `HUD_OK`, `AUTO_HIDE_OK`.
+- **Production watcher + WGC + real frame**: `mayhem-smoke.ps1 -Real` displays
+  `mayhem-real-frame.png` fullscreen, forces WGC, and runs the actual watcher.
+  Cards: Growth Spurt (D), Dawnbringer's Resolve (E), Recursion (S). Panels:
+  gold diff, benchmark (CS/Min + Gold/Min) and augment catalog all true;
+  `AUTO_HIDE_OK`. 233.5 MB release / 239.8 MB installed. Screenshots:
+  `official-overlay-real.png` and `official-overlay-real-composite.png`.
+  Item/skill shells still need a live champion build feed; the real-frame mock
+  covers the always-on panels.
 - French client locale (fr_FR): cards render as "Détermination du titan",
   "Super-inventeur", "Retour aux bases"; smoke `HUD_OK`, `AUTO_HIDE_OK`.
 - Release 2.2.1: HUD `cards:true`, `AUTO_HIDE_OK`, working set trimmed to

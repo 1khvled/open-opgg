@@ -133,8 +133,12 @@ once the Rust bridge answers its calls.
   Recursion): full-frame OCR returned no lines, the middle-band crop matched
   ids 1401/1020/1068 at score 1.0; `tools/mayhem-real-frame.ps1` asserts it.
 - WGC forced path: `mayhem-smoke.ps1 -Wgc` -> `HUD_OK`, `AUTO_HIDE_OK`.
+- Production watcher + forced WGC on the real frame (`mayhem-smoke.ps1
+  -Real`): Growth Spurt/Dawnbringer's Resolve/Recursion cards; gold diff,
+  benchmark (CS/Min + Gold/Min) and augment panels true; `AUTO_HIDE_OK`;
+  233.5 MB release / 239.8 MB installed.
 - Scripts: `rust/tools/mayhem-smoke.ps1` (en_US default, `-Locale fr_FR`,
-  `-Wgc`) and `rust/tools/mayhem-real-frame.ps1`.
+  `-Wgc`, `-Real`) and `rust/tools/mayhem-real-frame.ps1`.
 
 ## Verification — 2026-12-09 (overlay)
 

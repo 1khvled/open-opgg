@@ -21,6 +21,8 @@ network; it is an Electron floor, not a full-UI number.
 | Rust 2.2.1, OCR HUD + auto-hide (French, BitBlt) | 8 | 263.7 MB | - | - |
 | Rust 2.2.1, OCR HUD + auto-hide (English, forced WGC) | 8 | 155.6 MB | - | - |
 | Rust 2.2.1 installed, French OCR smoke | 8 | 241.8 MB | - | - |
+| Rust 2.2.1, real frame + forced WGC watcher | 8 | 233.5 MB | - | - |
+| Rust 2.2.1 installed, real frame + WGC | 8 | 239.8 MB | - | - |
 | Electron minimal harness + same renderer | 4 | 424.8 MB | 421.6 MB | 0.59 % |
 | Electron OP.GG, loading/error | 14 | 510.2 MB | 309.5 MB | 5.31 % |
 
@@ -44,7 +46,9 @@ The 2.2.1 Mayhem smoke runs the OCR watcher against a mock LCU, renders the
 three augment cards, then auto-hides the overlay: 145.6 MB / 8 processes in
 English (BitBlt), 263.7 MB in French, 155.6 MB with forced WGC, and 241.8 MB
 for the installed French build after the post-publish working-set trim. All
-remain below the 510 MB Electron floor.
+remain below the 510 MB Electron floor. The real-frame WGC watcher measured
+233.5 MB (release) and 239.8 MB (installed) while rendering the three real
+cards and the gold/benchmark/augment panels.
 
 Electron same-renderer harness: Electron 33.2.1, BrowserWindow 1280x720
 show:false, webSecurity:false, backgroundThrottling:false, loading the same
