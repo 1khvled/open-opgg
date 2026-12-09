@@ -46,7 +46,7 @@ once the Rust bridge answers its calls.
 - [x] settings persistence
 - [x] i18n catalogue loading
 - [x] telemetry/ad blocking
-- [x] overlay boot route #/lol (verified 5,734-char root)
+- [x] overlay boot route #/lol (verified 27,023-char root with panels)
 - [x] idle working-set trim on focus loss
 - [x] lazy overlay destroy (saves ~50 MB when hidden)
 - [x] side ad rail removed
@@ -81,7 +81,12 @@ once the Rust bridge answers its calls.
 - [x] global hotkeys
 - [x] dock to League window (overlay.rs)
 - [x] per-game HUD data push (champions payload verified on overlay; native injection separate)
-- [x] overlay initial route #/lol (root 5,734 chars)
+- [x] official overlay panels render: gold diff, augment tier, bench, item/skill shells
+- [x] official status contract: app.status() nested keys + statusWatch("set", {key,value})
+- [x] full-screen overlay fitted to the League game window (primary monitor fallback)
+- [x] auto show on InProgress, auto hide when the game ends
+- [x] three augment-choice cards render from a mock lol:mayhem.gepEvent
+- [ ] live GEP/OCR source for the three offered augments (Overwolf package not available)
 - [x] overlay:set-enabled semantics: enables the service without creating a window
 - [x] overlay:toggle creates/shows on hotkey; lazy memory preserved
 
@@ -100,11 +105,22 @@ once the Rust bridge answers its calls.
 
 ## Distribution
 
-- [x] NSIS installer: target/release/bundle/nsis/Open OP.GG_2.0.0_x64-setup.exe (11.8 MB)
+- [x] NSIS installer: target/release/bundle/nsis/Open OP.GG_2.1.0_x64-setup.exe
 - [ ] portable build
 - [x] app icon and metadata
 - [x] headless smoke test (routes, overlay, memory)
 - [x] update check module (GitHub releases, no auto-install)
+
+## Verification — 2026-12-09 (overlay)
+
+The official overlay now paints. With a mock status push (no League client):
+
+- `overlay-main` 1366x768, root 27,023 chars.
+- Panels: gold diff, Augmentation (all/silver/gold/prismatic filters), bench.
+- With a valid `lol:mayhem.gepEvent`: three choice cards, E/B/A, 178/198,
+  81/198, 46/198.
+- Screenshot: `docs/verify/official-overlay-mock.png`.
+- Main window unchanged: `#/OP.GG/main/home` renders 27,680 chars.
 
 ## Verification — 2026-12-08
 

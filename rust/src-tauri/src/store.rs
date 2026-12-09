@@ -47,7 +47,8 @@ impl Store {
     }
 
     pub fn get_str(&self, key: &str) -> Option<String> {
-        self.get(key).and_then(|v| v.as_str().map(|s| s.to_string()))
+        self.get(key)
+            .and_then(|v| v.as_str().map(|s| s.to_string()))
     }
 
     pub fn get_bool(&self, key: &str) -> bool {
@@ -75,10 +76,13 @@ impl Store {
     }
 
     fn save(&self) {
-        let Some(parent) = self.path.parent() else { return; };
+        let Some(parent) = self.path.parent() else {
+            return;
+        };
         let _ = fs::create_dir_all(parent);
         let tmp = self.path.with_extension("json.tmp");
-        let payload = serde_json::to_vec_pretty(&Value::Object(self.data.clone())).unwrap_or_default();
+        let payload =
+            serde_json::to_vec_pretty(&Value::Object(self.data.clone())).unwrap_or_default();
         if fs::write(&tmp, payload).is_ok() {
             let _ = fs::rename(&tmp, &self.path);
         }

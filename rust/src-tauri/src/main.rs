@@ -17,10 +17,11 @@ use std::time::{Duration, Instant};
 use tauri::{
     menu::{Menu, MenuItem, PredefinedMenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
+    AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
+    WindowEvent,
 };
-use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 use tauri_plugin_deep_link::DeepLinkExt;
+use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 
 const APP_VERSION: &str = "3.4.4";
 const BROWSER_ARGS: &str =
@@ -62,6 +63,7 @@ struct AppState {
     geo: Mutex<Geo>,
     overlay_enabled: AtomicBool,
     overlay_visible: AtomicBool,
+    overlay_auto: AtomicBool,
     started: Instant,
 }
 
@@ -87,8 +89,9 @@ impl AppState {
             last_status: Mutex::new(String::new()),
             member: member::CookieJar::load(),
             geo: Mutex::new(Geo::default()),
-            overlay_enabled: AtomicBool::new(false),
+            overlay_enabled: AtomicBool::new(true),
             overlay_visible: AtomicBool::new(false),
+            overlay_auto: AtomicBool::new(false),
             started: Instant::now(),
         }
     }
@@ -120,10 +123,7 @@ fn status_map(state: &AppState) -> Value {
     let lcu = state.lcu.lock().unwrap();
     let locale = store.get_str("i18n").unwrap_or_else(|| "en".into());
     let summoner = lcu.summoner.clone().unwrap_or(Value::Null);
-    let puuid = summoner
-        .get("puuid")
-        .cloned()
-        .unwrap_or(Value::Null);
+    let puuid = summoner.get("puuid").cloned().unwrap_or(Value::Null);
     let display_name = summoner
         .get("gameName")
         .cloned()
@@ -312,20 +312,22 @@ fn create_main_window(app: &AppHandle, state: &AppState) -> tauri::Result<Webvie
 fn create_overlay_window(app: &AppHandle, state: &AppState) -> tauri::Result<WebviewWindow> {
     let init = bootstrap_js(state);
     let args = browser_args();
-    let window = WebviewWindowBuilder::new(app, "overlay", WebviewUrl::App("overlay/index.html".into()))
-        .title("OP.GG Overlay")
-        .inner_size(620.0, 430.0)
-        .min_inner_size(320.0, 220.0)
-        .decorations(false)
-        .transparent(true)
-        .always_on_top(true)
-        .skip_taskbar(true)
-        .resizable(true)
-        .visible(false)
-        .initialization_script(init)
-        .additional_browser_args(&args)
-        .build()?;
+    let window =
+        WebviewWindowBuilder::new(app, "overlay", WebviewUrl::App("overlay/index.html".into()))
+            .title("OP.GG Overlay")
+            .inner_size(620.0, 430.0)
+            .min_inner_size(320.0, 220.0)
+            .decorations(false)
+            .transparent(true)
+            .always_on_top(true)
+            .skip_taskbar(true)
+            .resizable(true)
+            .visible(false)
+            .initialization_script(init)
+            .additional_browser_args(&args)
+            .build()?;
     let _ = window.set_ignore_cursor_events(true);
+    let _ = overlay::reset_overlay(&window);
     append_log(&format!(
         "create_overlay built label={} windows={:?}",
         window.label(),
@@ -353,6 +355,40 @@ fn replay_overlay_state(app: &AppHandle) {
                 json!({ "channel": "overlay-page", "data": "/lol" }),
             );
         }
+
+        /* The official overlay lays its panels out from the game-window
+        geometry, then builds them on `overlay-reset`. Without these two
+        pushes the React tree mounts but every panel stays empty. */
+        if let Some(overlay) = app.get_webview_window("overlay") {
+            let scale = overlay.scale_factor().unwrap_or(1.0);
+            if let Ok(size) = overlay.inner_size() {
+                let logical = size.to_logical::<f64>(scale);
+                let _ = app.emit(
+                    "opgg-push",
+                    json!({
+                        "channel": "lol-overlay-skill-size",
+                        "data": {
+                            "width": logical.width,
+                            "height": logical.height,
+                            "scaleFactor": scale,
+                            "globalScale": 1.0,
+                            "minimapScale": 1.0,
+                            "flipMiniMap": false
+                        }
+                    }),
+                );
+            }
+            let _ = app.emit(
+                "opgg-push",
+                json!({ "channel": "overlay-reset", "data": null }),
+            );
+        }
+
+        let status = status_map(&state);
+        let _ = app.emit(
+            "opgg-push",
+            json!({ "channel": "__status", "data": status }),
+        );
     });
 }
 
@@ -362,8 +398,8 @@ fn show_overlay(app: &AppHandle) {
             #[cfg(windows)]
             park_offscreen(&window);
         } else {
-            let _ = window.center();
-            let _ = window.show();
+            let _ = overlay::reset_overlay(&window);
+            let _ = overlay::show_no_activate(&window);
         }
         if let Some(state) = app.try_state::<AppState>() {
             state.overlay_visible.store(true, Ordering::Relaxed);
@@ -372,7 +408,9 @@ fn show_overlay(app: &AppHandle) {
         return;
     }
 
-    let Some(state) = app.try_state::<AppState>() else { return; };
+    let Some(state) = app.try_state::<AppState>() else {
+        return;
+    };
     match create_overlay_window(app, &state) {
         Ok(window) => {
             append_log("overlay create ok");
@@ -380,8 +418,8 @@ fn show_overlay(app: &AppHandle) {
                 #[cfg(windows)]
                 park_offscreen(&window);
             } else {
-                let _ = window.center();
-                let _ = window.show();
+                let _ = overlay::reset_overlay(&window);
+                let _ = overlay::show_no_activate(&window);
             }
             state.overlay_visible.store(true, Ordering::Relaxed);
             replay_overlay_state(app);
@@ -396,6 +434,7 @@ fn hide_overlay(app: &AppHandle) {
     }
     if let Some(state) = app.try_state::<AppState>() {
         state.overlay_visible.store(false, Ordering::Relaxed);
+        state.overlay_auto.store(false, Ordering::Relaxed);
     }
 }
 
@@ -411,6 +450,10 @@ fn set_overlay_enabled(app: &AppHandle, enabled: bool) {
 }
 
 fn toggle_overlay(app: &AppHandle) {
+    if let Some(state) = app.try_state::<AppState>() {
+        /* A manual toggle takes ownership: the poller must not auto-hide it. */
+        state.overlay_auto.store(false, Ordering::Relaxed);
+    }
     let visible = app
         .try_state::<AppState>()
         .map(|state| state.overlay_visible.load(Ordering::Relaxed))
@@ -488,9 +531,10 @@ fn register_shortcuts(app: &AppHandle) -> tauri::Result<()> {
     let _ = app
         .global_shortcut()
         .register(Shortcut::new(Some(Modifiers::CONTROL), Code::KeyG));
-    let _ = app
-        .global_shortcut()
-        .register(Shortcut::new(Some(Modifiers::CONTROL | Modifiers::SHIFT), Code::KeyO));
+    let _ = app.global_shortcut().register(Shortcut::new(
+        Some(Modifiers::CONTROL | Modifiers::SHIFT),
+        Code::KeyO,
+    ));
     let _ = app
         .global_shortcut()
         .register(Shortcut::new(Some(Modifiers::SHIFT), Code::Tab));
@@ -513,7 +557,10 @@ async fn detect_geo(app: AppHandle) {
                 .and_then(|v| v.as_str())
                 .unwrap_or("US")
                 .to_uppercase();
-            let ip = body.get("ip").and_then(|v| v.as_str()).map(|s| s.to_string());
+            let ip = body
+                .get("ip")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string());
             let region = region_for_country(&country).to_string();
             {
                 let mut geo = state.geo.lock().unwrap();
@@ -522,7 +569,10 @@ async fn detect_geo(app: AppHandle) {
                 geo.ip = ip;
             }
             let status = status_map(&state);
-            let _ = app.emit("opgg-push", json!({ "channel": "__status", "data": status }));
+            let _ = app.emit(
+                "opgg-push",
+                json!({ "channel": "__status", "data": status }),
+            );
         }
     }
 }
@@ -549,23 +599,11 @@ async fn poll_lcu(app: AppHandle) {
             lcu.last_discovery = snapshot.last_discovery;
         }
 
-        let status = status_map(&state);
-        let status_text = serde_json::to_string(&status).unwrap_or_default();
-        let should_emit = {
-            let mut last = state.last_status.lock().unwrap();
-            if *last != status_text {
-                *last = status_text;
-                true
-            } else {
-                false
-            }
-        };
-        if should_emit {
-            let _ = app.emit("opgg-push", json!({ "channel": "__status", "data": status }));
-        }
-
         if !ok && was_running {
-            let _ = app.emit("opgg-push", json!({ "channel": "lcu-disconnected", "data": {} }));
+            let _ = app.emit(
+                "opgg-push",
+                json!({ "channel": "lcu-disconnected", "data": {} }),
+            );
         }
 
         if snapshot.running {
@@ -576,6 +614,9 @@ async fn poll_lcu(app: AppHandle) {
                     *last = snapshot.phase.clone();
                     true
                 } else {
+                    if !interesting {
+                        last.clear();
+                    }
                     false
                 }
             };
@@ -584,6 +625,16 @@ async fn poll_lcu(app: AppHandle) {
                     "opgg-push",
                     json!({ "channel": "overlay-page", "data": "/lol" }),
                 );
+                if snapshot.phase == "InProgress" && state.overlay_enabled.load(Ordering::Relaxed) {
+                    state.overlay_auto.store(true, Ordering::Relaxed);
+                    show_overlay(&app);
+                }
+            }
+            if snapshot.phase != "InProgress"
+                && snapshot.phase != "ChampSelect"
+                && state.overlay_auto.load(Ordering::Relaxed)
+            {
+                hide_overlay(&app);
             }
 
             let champion_id = snapshot.champion_id;
@@ -701,23 +752,78 @@ async fn poll_lcu(app: AppHandle) {
                 .await
             {
                 if let Ok(value) = response.json::<Value>().await {
+                    let game_time = value
+                        .pointer("/gameData/gameTime")
+                        .and_then(|v| v.as_f64())
+                        .unwrap_or(0.0);
+                    let diff = json!({
+                        "time": game_time,
+                        "gameTime": game_time,
+                        "cs": value.pointer("/activePlayer/scores/creepScore").and_then(|v| v.as_f64()).unwrap_or(0.0),
+                        "gold": value.pointer("/activePlayer/currentGold").and_then(|v| v.as_f64()).unwrap_or(0.0),
+                        "position": "M",
+                    });
+                    let mut next_ability_level = 0i64;
+                    if let Some(abilities) = value.pointer("/activePlayer/abilities") {
+                        for key in ["Q", "W", "E", "R"] {
+                            if let Some(level) = abilities
+                                .get(key)
+                                .and_then(|v| v.get("abilityLevel"))
+                                .and_then(|v| v.as_i64())
+                            {
+                                next_ability_level += level;
+                            }
+                        }
+                    }
+                    let champion_level = value
+                        .pointer("/activePlayer/level")
+                        .and_then(|v| v.as_i64())
+                        .unwrap_or(0);
+                    let next_ability_level =
+                        if next_ability_level > 0 && next_ability_level != champion_level {
+                            json!(next_ability_level)
+                        } else {
+                            Value::Null
+                        };
                     let live = json!({
-                        "game:live:player_list": value.get("allPlayers").cloned().unwrap_or(json!([])),
-                        "game:live:active_player": value.get("activePlayer").cloned().unwrap_or(Value::Null),
-                        "game:live:event_data": value.pointer("/events/Events").cloned().unwrap_or(json!([])),
-                        "game:live:stats": value.pointer("/activePlayer/championStats").cloned().unwrap_or(Value::Null),
-                        "game:live:summoners": value.pointer("/activePlayer/summonerSpells").cloned().unwrap_or(Value::Null),
-                        "game:live:ingame": true,
-                        "game:phase:loading": false,
+                        "lol:game:live:player_list": value.get("allPlayers").cloned().unwrap_or(json!([])),
+                        "lol:game:live:active_player": value.get("activePlayer").cloned().unwrap_or(Value::Null),
+                        "lol:game:live:event_data": value.pointer("/events/Events").cloned().unwrap_or(json!([])),
+                        "lol:game:live:stats": value.pointer("/activePlayer/championStats").cloned().unwrap_or(Value::Null),
+                        "lol:game:live:summoners": value.pointer("/activePlayer/summonerSpells").cloned().unwrap_or(Value::Null),
+                        "lol:game:live:diff": diff,
+                        "lol:game:live:next_ability_level": next_ability_level,
+                        "lol:game:live:ingame": true,
+                        "lol:game:phase:loading": false,
                     });
                     *state.live_status.lock().unwrap() = live;
                 }
             }
         } else {
             *state.live_status.lock().unwrap() = json!({
-                "game:live:ingame": false,
-                "game:phase:loading": snapshot.phase == "GameStart",
+                "lol:game:live:ingame": false,
+                "lol:game:phase:loading": snapshot.phase == "GameStart",
             });
+        }
+
+        /* Emit once the live block has refreshed, so the overlay sees the same
+        game state the poller just read instead of a one-cycle-stale copy. */
+        let status = status_map(&state);
+        let status_text = serde_json::to_string(&status).unwrap_or_default();
+        let should_emit = {
+            let mut last = state.last_status.lock().unwrap();
+            if *last != status_text {
+                *last = status_text;
+                true
+            } else {
+                false
+            }
+        };
+        if should_emit {
+            let _ = app.emit(
+                "opgg-push",
+                json!({ "channel": "__status", "data": status }),
+            );
         }
 
         let delay = if ok { 1000 } else { 3000 };
@@ -894,10 +1000,11 @@ async fn opgg_invoke(
                     let path = format!("/lol-item-sets/v1/item-sets/{}/sets", summoner_id);
                     if let Ok(text) = lcu.request("GET", &path, None).await {
                         if let Ok(mut value) = serde_json::from_str::<Value>(&text) {
-                            if let Some(sets) = value.get_mut("itemSets").and_then(|v| v.as_array_mut()) {
+                            if let Some(sets) =
+                                value.get_mut("itemSets").and_then(|v| v.as_array_mut())
+                            {
                                 sets.retain(|set| {
-                                    !set
-                                        .get("title")
+                                    !set.get("title")
                                         .and_then(|v| v.as_str())
                                         .map(|t| t.starts_with("OP.GG"))
                                         .unwrap_or(false)
@@ -1075,8 +1182,8 @@ async fn opgg_invoke(
                 .unwrap_or("GET")
                 .to_uppercase();
             let body = spec.get("body").filter(|v| !v.is_null());
-            let request = reqwest::Method::from_bytes(method.as_bytes())
-                .map_err(|e| e.to_string())?;
+            let request =
+                reqwest::Method::from_bytes(method.as_bytes()).map_err(|e| e.to_string())?;
             let mut req = state
                 .http
                 .request(request, url)
@@ -1164,7 +1271,11 @@ fn opgg_send(
                 payload.get("key").and_then(|v| v.as_str()),
                 payload.get("value"),
             ) {
-                state.store.lock().unwrap().set(key.to_string(), value.clone());
+                state
+                    .store
+                    .lock()
+                    .unwrap()
+                    .set(key.to_string(), value.clone());
             }
         }
         "store:remove" => {
@@ -1208,11 +1319,11 @@ fn opgg_send(
                 .unwrap_or(false);
             set_overlay_enabled(&app, enabled);
         }
-        "game:update-perk-pages" | "game:update-perk-page" | "update-perk-page" | "update-perk-pages" => {
-            let index = payload
-                .get("page")
-                .and_then(|v| v.as_u64())
-                .unwrap_or(0) as usize;
+        "game:update-perk-pages"
+        | "game:update-perk-page"
+        | "update-perk-page"
+        | "update-perk-pages" => {
+            let index = payload.get("page").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
             let last = state.last_champion.lock().unwrap().clone();
             if let Some(page) = last.and_then(|data| champion::perk_page(&data, index)) {
                 let pages = json!([page]);

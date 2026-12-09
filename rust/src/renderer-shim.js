@@ -21,7 +21,32 @@
     }
   }
 
+  /* Status keys use dots as path separators ("lol:game.phase"), exactly like
+     the official main process: app.status() returns the nested object and
+     statusWatch(type, { key, value }) delivers every mutation. */
   const statusData = Object.assign({}, boot.status || {});
+
+  function statusPathSet(target, key, value) {
+    const parts = String(key).split('.');
+    let cursor = target;
+    for (let i = 0; i < parts.length - 1; i += 1) {
+      const part = parts[i];
+      if (!cursor[part] || typeof cursor[part] !== 'object') cursor[part] = {};
+      cursor = cursor[part];
+    }
+    cursor[parts[parts.length - 1]] = value;
+  }
+
+  function statusPathGet(target, key) {
+    return String(key).split('.').reduce((value, part) => (value === null || value === undefined ? undefined : value[part]), target);
+  }
+
+  function statusPathDelete(target, key) {
+    const parts = String(key).split('.');
+    const last = parts.pop();
+    const parent = parts.reduce((value, part) => (value === null || value === undefined ? undefined : value[part]), target);
+    if (parent && typeof parent === 'object') delete parent[last];
+  }
   const storeData = Object.assign({}, boot.store || {});
   const fileCacheData = Object.assign({}, boot.fileCache || {});
   const listeners = new Map();
@@ -152,7 +177,28 @@
 
   function emit(channel, payload) {
     const set = listeners.get(channel);
-    if (set) for (const fn of set) { try { fn(payload); } catch (e) { console.error(e); } }
+    if (!set) return;
+    /* The official preload forwards Electron's (event, payload) pair. Several
+       renderer handlers read the payload from their second argument, so the
+       synthetic event object matters. */
+    const event = { channel, type: channel, payload };
+    for (const fn of set) { try { fn(event, payload); } catch (e) { console.error(e); } }
+  }
+
+  function applyStatus(update) {
+    if (!update || typeof update !== 'object') return;
+    for (const key of Object.keys(update)) {
+      const value = update[key];
+      if (value === null || value === undefined) {
+        statusPathDelete(statusObject, key);
+      } else {
+        statusPathSet(statusObject, key, value);
+      }
+      statusData[key] = value;
+      for (const fn of statusWatchers) {
+        try { fn(value === null || value === undefined ? 'delete' : 'set', { key, value }); } catch (e) { console.error(e); }
+      }
+    }
   }
 
   function listenPush() {
@@ -161,8 +207,7 @@
       const msg = event && event.payload;
       if (!msg || !msg.channel) return;
       if (msg.channel === '__status') {
-        Object.assign(statusData, msg.data || {});
-        for (const fn of statusWatchers) { try { fn(statusData); } catch (e) {} }
+        applyStatus(msg.data || {});
         return;
       }
       if (msg.channel === '__store') {
@@ -191,17 +236,25 @@
     },
     lol: { config: { region: { region: (boot.geo && boot.geo.region) || 'na', platformId: 'NA1', webRegion: (boot.geo && boot.geo.region) || 'na', locale: 'en_US' } } },
   }, boot.statusObject || {});
-  Object.assign(statusObject, statusData);
+  for (const key of Object.keys(statusData)) statusPathSet(statusObject, key, statusData[key]);
   statusObject.app = statusObject.app || {};
   statusObject.app.env = Object.assign({ isDev: false, name: 'general', platform: 'win32', nmp: false, ow: false, owOnly: false, rev: true }, statusObject.app.env || {});
   statusObject.app.version = boot.version || statusObject.app.version || '3.4.4';
   statusObject.app.update = statusObject.app.update || { name: 'general', channel: 'latest' };
 
   function statusGet(key) {
-    if (Object.prototype.hasOwnProperty.call(statusData, key)) return statusData[key];
-    if (Object.prototype.hasOwnProperty.call(statusObject, key)) return statusObject[key];
-    return undefined;
+    const value = statusPathGet(statusObject, key);
+    if (value !== undefined) return value;
+    return Object.prototype.hasOwnProperty.call(statusData, key) ? statusData[key] : undefined;
   }
+
+  /* Test/verification hook: drives the exact push path the Rust poller uses
+     when no League client is available (CI, mock data, screenshots). */
+  window.__opggDebug = {
+    status: applyStatus,
+    emit,
+    statusSnapshot: () => statusObject,
+  };
 
   function storeGet(key) { return Object.prototype.hasOwnProperty.call(storeData, key) ? storeData[key] : undefined; }
   function storeSet(key, value) {

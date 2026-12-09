@@ -62,8 +62,10 @@ user's League client or their own app instance.
 
 ## Known gaps (as of the Rust 2.0.0 build)
 
-- Overlay window opens and receives champion payloads, but the official overlay
-  renderer paints no HUD panel. No in-game augment/card feed is wired.
+- Overlay window renders the official HUD (gold diff, augment catalog, bench,
+  item/skill shells) and fits the game window. The three offered Mayhem cards
+  need a GEP/OCR feed: the shipped app uses Overwolf's GEP package, which a
+  plain Rust process cannot load. See `docs/rust-overlay.md`.
 - `stats`, `collections` and `quickplay` need a signed-in member session.
 - Live 5v5 observer panels are unverified; Practice Tool has no observer feed.
 - Native DirectX overlay hooking is intentionally not implemented.

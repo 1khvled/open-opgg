@@ -62,8 +62,16 @@ impl Lcu {
         self.lock.is_some()
     }
 
-    pub async fn request(&self, method: &str, path: &str, body: Option<&Value>) -> Result<String, String> {
-        let lock = self.lock.clone().ok_or_else(|| "League client is not running".to_string())?;
+    pub async fn request(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<&Value>,
+    ) -> Result<String, String> {
+        let lock = self
+            .lock
+            .clone()
+            .ok_or_else(|| "League client is not running".to_string())?;
         let url = format!("https://127.0.0.1:{}{}", lock.port, path);
         let m = reqwest::Method::from_bytes(method.to_uppercase().as_bytes())
             .map_err(|e| format!("bad method: {}", e))?;
@@ -97,10 +105,7 @@ impl Lcu {
     }
 
     pub async fn call(&self, spec: &Value) -> Result<String, String> {
-        let method = spec
-            .get("method")
-            .and_then(|v| v.as_str())
-            .unwrap_or("GET");
+        let method = spec.get("method").and_then(|v| v.as_str()).unwrap_or("GET");
         let url = spec
             .get("url")
             .or_else(|| spec.get("path"))
@@ -144,7 +149,10 @@ impl Lcu {
                     self.queue_id = id;
                 }
                 if let Some(map) = queue.get("mapId") {
-                    self.map_id = map.as_str().map(|s| s.to_string()).unwrap_or_else(|| map.to_string());
+                    self.map_id = map
+                        .as_str()
+                        .map(|s| s.to_string())
+                        .unwrap_or_else(|| map.to_string());
                 }
             }
             if self.map_id.is_empty() {
@@ -163,9 +171,10 @@ impl Lcu {
                     .and_then(|s| s.get("puuid"))
                     .and_then(|v| v.as_str()),
             ) {
-                if let Some(selection) = selections.iter().find(|s| {
-                    s.get("puuid").and_then(|v| v.as_str()) == Some(puuid)
-                }) {
+                if let Some(selection) = selections
+                    .iter()
+                    .find(|s| s.get("puuid").and_then(|v| v.as_str()) == Some(puuid))
+                {
                     if let Some(id) = selection.get("championId").and_then(|v| v.as_i64()) {
                         if id > 0 {
                             self.champion_id = id;
@@ -178,9 +187,15 @@ impl Lcu {
         if let Ok(session) = self.get_json("/lol-champ-select/v1/session").await {
             if let Some(id) = session.get("localPlayerCellId").and_then(|v| v.as_i64()) {
                 if let Some(team) = session.get("myTeam").and_then(|v| v.as_array()) {
-                    if let Some(me) = team.iter().find(|p| p.get("cellId").and_then(|v| v.as_i64()) == Some(id)) {
+                    if let Some(me) = team
+                        .iter()
+                        .find(|p| p.get("cellId").and_then(|v| v.as_i64()) == Some(id))
+                    {
                         let champ = me.get("championId").and_then(|v| v.as_i64()).unwrap_or(0);
-                        let intent = me.get("championPickIntent").and_then(|v| v.as_i64()).unwrap_or(0);
+                        let intent = me
+                            .get("championPickIntent")
+                            .and_then(|v| v.as_i64())
+                            .unwrap_or(0);
                         self.champion_id = if champ != 0 { champ } else { intent };
                         if let Some(pos) = me.get("assignedPosition").and_then(|v| v.as_str()) {
                             if !pos.is_empty() {
@@ -233,7 +248,9 @@ impl Lcu {
                 "selectedPerkIds": perks,
                 "current": true
             });
-            let text = self.request("POST", "/lol-perks/v1/pages", Some(&body)).await?;
+            let text = self
+                .request("POST", "/lol-perks/v1/pages", Some(&body))
+                .await?;
             created.push(serde_json::from_str::<Value>(&text).unwrap_or(Value::Null));
         }
         Ok(Value::Array(created))
@@ -241,9 +258,13 @@ impl Lcu {
 
     pub async fn apply_spells(&self, spell1: i64, spell2: i64) -> Result<Value, String> {
         let body = json!({ "spell1Id": spell1, "spell2Id": spell2 });
-        self.request("PATCH", "/lol-champ-select/v1/session/my-selection", Some(&body))
-            .await
-            .map(|_| json!(true))
+        self.request(
+            "PATCH",
+            "/lol-champ-select/v1/session/my-selection",
+            Some(&body),
+        )
+        .await
+        .map(|_| json!(true))
     }
 
     pub async fn accept_ready_check(&self) -> Result<Value, String> {
@@ -311,13 +332,24 @@ fn candidate_lockfiles() -> Vec<PathBuf> {
 
     let mut roots = Vec::new();
     for drive in ["C", "D", "E"] {
-        roots.push(PathBuf::from(format!("{}:\\Riot Games\\League of Legends", drive)));
+        roots.push(PathBuf::from(format!(
+            "{}:\\Riot Games\\League of Legends",
+            drive
+        )));
     }
     if let Some(pf) = std::env::var_os("ProgramFiles") {
-        roots.push(PathBuf::from(pf).join("Riot Games").join("League of Legends"));
+        roots.push(
+            PathBuf::from(pf)
+                .join("Riot Games")
+                .join("League of Legends"),
+        );
     }
     if let Some(pf) = std::env::var_os("ProgramFiles(x86)") {
-        roots.push(PathBuf::from(pf).join("Riot Games").join("League of Legends"));
+        roots.push(
+            PathBuf::from(pf)
+                .join("Riot Games")
+                .join("League of Legends"),
+        );
     }
     if let Some(local) = dirs::data_local_dir() {
         roots.push(local.join("Riot Games").join("League of Legends"));

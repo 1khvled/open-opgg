@@ -78,7 +78,7 @@ use windows::Win32::Graphics::Gdi::ClientToScreen;
 use windows::Win32::UI::HiDpi::{GetDpiForSystem, GetDpiForWindow};
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GetAncestor, GetClassNameW, GetClientRect, GetForegroundWindow, GetWindowTextW,
-    GetWindowThreadProcessId, IsWindowVisible, GA_ROOT,
+    GetWindowThreadProcessId, IsWindowVisible, ShowWindow, GA_ROOT, SW_SHOWNOACTIVATE,
 };
 
 /// Window class used by the League of Legends game client.
@@ -463,36 +463,56 @@ pub fn dock_overlay(window: &WebviewWindow, anchor: &str) -> Result<(f64, f64, f
     Ok((x, y, width, height))
 }
 
-/// Puts the overlay back to its default size, centred on the primary monitor.
+/// Fits the overlay over the League game window, or over the primary monitor
+/// when the game is not running. The official HUD is a full-screen layer: its
+/// panels are positioned in game coordinates, so a small floating window would
+/// clip every panel.
 pub fn reset_overlay(window: &WebviewWindow) -> Result<(), String> {
+    if let Some(hwnd) = find_league_window() {
+        if let Some(rect) = league_client_rect(hwnd) {
+            if rect.is_usable() {
+                window
+                    .set_position(PhysicalPosition::new(rect.x, rect.y))
+                    .map_err(|e| format!("could not move the overlay: {e}"))?;
+                window
+                    .set_size(PhysicalSize::new(
+                        rect.width.max(1) as u32,
+                        rect.height.max(1) as u32,
+                    ))
+                    .map_err(|e| format!("could not resize the overlay: {e}"))?;
+                return Ok(());
+            }
+        }
+    }
+
     let monitor = window
         .primary_monitor()
         .map_err(|e| format!("could not read the primary monitor: {e}"))?
         .ok_or_else(|| "no primary monitor reported".to_string())?;
-
-    let scale = {
-        let reported = monitor.scale_factor();
-        if reported.is_finite() && reported > 0.0 {
-            reported
-        } else {
-            1.0
-        }
-    };
-
-    let physical_width = (DEFAULT_WIDTH * scale).round().max(1.0) as u32;
-    let physical_height = (DEFAULT_HEIGHT * scale).round().max(1.0) as u32;
     let monitor_size = monitor.size();
     let monitor_origin = monitor.position();
 
-    let x = monitor_origin.x + ((monitor_size.width.saturating_sub(physical_width) / 2) as i32);
-    let y = monitor_origin.y + ((monitor_size.height.saturating_sub(physical_height) / 2) as i32);
-
     window
-        .set_size(PhysicalSize::new(physical_width, physical_height))
-        .map_err(|e| format!("could not resize the overlay: {e}"))?;
-    window
-        .set_position(PhysicalPosition::new(x, y))
+        .set_position(PhysicalPosition::new(monitor_origin.x, monitor_origin.y))
         .map_err(|e| format!("could not move the overlay: {e}"))?;
+    window
+        .set_size(PhysicalSize::new(monitor_size.width, monitor_size.height))
+        .map_err(|e| format!("could not resize the overlay: {e}"))?;
+    Ok(())
+}
+
+/// Shows the overlay without activating it.
+///
+/// A normal `ShowWindow(SW_SHOW)` steals focus from the full-screen game, which
+/// minimizes it on exclusive-fullscreen setups. The HUD must appear above the
+/// game while the game keeps keyboard focus.
+pub fn show_no_activate(window: &WebviewWindow) -> Result<(), String> {
+    let hwnd = window
+        .hwnd()
+        .map_err(|e| format!("could not read overlay hwnd: {e}"))?;
+    unsafe {
+        let _ = ShowWindow(to_hwnd(hwnd.0 as isize), SW_SHOWNOACTIVATE);
+    }
     Ok(())
 }
 

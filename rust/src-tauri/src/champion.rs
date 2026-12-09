@@ -135,7 +135,16 @@ pub async fn fetch(
 
     let mut summary = Value::Null;
     if is_ranked && (lane.is_empty() || mode == "classic") {
-        if let Some(body) = summaries(http, &region, mode, query.champion_id, &tier, &query.version).await {
+        if let Some(body) = summaries(
+            http,
+            &region,
+            mode,
+            query.champion_id,
+            &tier,
+            &query.version,
+        )
+        .await
+        {
             summary = body.clone();
             if let Some(positions) = body.get("positions").and_then(|v| v.as_array()) {
                 if lane.is_empty() || mode == "classic" {
@@ -162,7 +171,10 @@ pub async fn fetch(
         lane = "top".to_string();
     }
 
-    let base = format!("{}/api/{}/champions/{}/{}", CHAMPION_API, region, mode, query.champion_id);
+    let base = format!(
+        "{}/api/{}/champions/{}/{}",
+        CHAMPION_API, region, mode, query.champion_id
+    );
     let url = if is_ranked {
         let target = if query.target_champion < 0 {
             String::new()
@@ -180,7 +192,10 @@ pub async fn fetch(
     } else if mode == "arena" {
         format!("{}/?tier={}&version={}", base, tier, query.version)
     } else if mode == "aram_mayhem_classic" {
-        format!("{}/none?tier={}&version={}&is_more=true", base, tier, query.version)
+        format!(
+            "{}/none?tier={}&version={}&is_more=true",
+            base, tier, query.version
+        )
     } else {
         format!("{}/none?tier={}&version={}", base, tier, query.version)
     };
@@ -284,7 +299,11 @@ pub fn item_set(data: &Value, champion_name: &str) -> Value {
         ("Situational", "last_items"),
     ];
     for (label, key) in groups {
-        let items = data.get(key).and_then(|v| v.as_array()).cloned().unwrap_or_default();
+        let items = data
+            .get(key)
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default();
         if items.is_empty() {
             continue;
         }

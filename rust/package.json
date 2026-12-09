@@ -1,12 +1,12 @@
 {
   "name": "open-opgg-rust",
   "private": true,
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Build tooling for the Rust rewrite",
   "scripts": {
     "import-assets": "node tools/import-assets.mjs",
-    "dev": "tauri dev",
-    "build": "tauri build",
+    "dev": "node tools/sync-shim.mjs && tauri dev",
+    "build": "node tools/sync-shim.mjs && tauri build",
     "tauri": "tauri"
   },
   "devDependencies": {
