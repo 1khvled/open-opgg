@@ -51,6 +51,11 @@ Notes:
 Release build 2.4.1: 5 min 52 s, NSIS installer 11,928,742 bytes
 (Open OP.GG_2.4.1_x64-setup.exe, SHA256 BE686BA6...7FAB46).
 
+The manual update check was run against the published `v2.4.2` release:
+`{"current":"2.4.2","latest":"v2.4.2","status":"idle"}`, so the endpoint and
+version comparison work. The generated NSIS script includes `webview2.nsh`
+(download bootstrapper), so the installer provisions WebView2 itself.
+
 Release build 2.4.2: 8 min 38 s, NSIS installer 11,928,541 bytes
 (Open OP.GG_2.4.2_x64-setup.exe, SHA256 97BEE2C1...9D30FD). The installed
 real-frame run measured 131.8 MB after the idle trim.

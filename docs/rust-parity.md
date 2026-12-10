@@ -126,8 +126,11 @@ once the Rust bridge answers its calls.
 
 - [x] NSIS installer: release/Open OP.GG Setup 2.4.2.exe
   (11,928,541 bytes, SHA256 97BEE2C1...9D30FD); installed 2.4.2 verified
-- [x] GitHub release v2.4.2 published with setup + portable assets, so
-      app:update:check returns the real latest tag
+- [x] GitHub release v2.4.2 published with setup + portable assets
+- [x] live update check verified: {"current":"2.4.2","latest":"v2.4.2",
+      "status":"idle","url":".../releases/tag/v2.4.2"}
+- [x] WebView2 download bootstrapper present in the generated NSIS script
+      (webview2.nsh); no manual runtime install needed
 - [ ] portable build
 - [x] app icon and metadata
 - [x] headless smoke test (routes, overlay, memory)
