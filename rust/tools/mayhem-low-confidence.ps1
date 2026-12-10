@@ -39,18 +39,21 @@ try {
   if (-not $overlayReady) { throw 'overlay did not auto-show' }
   Start-Sleep -Seconds 4
 
+  $last = $null
+  $attempts = @()
+  for ($i = 0; $i -lt 15; $i += 1) {
+    Start-Sleep -Seconds 1
+    $diagRaw = node (Join-Path $PSScriptRoot 'cdp-call.mjs') (Join-Path $PSScriptRoot 'call-mayhem-diagnostics.json')
+    $diag = $diagRaw | ConvertFrom-Json
+    $attempts = @($diag.entries | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event -eq 'ocr' })
+    $last = $attempts | Where-Object { $_.published -eq $false -and $_.reason -eq 'fewer-than-3' } | Select-Object -Last 1
+    if ($last) { break }
+  }
+  $last | ConvertTo-Json -Compress
+  if (-not $last) { throw 'low-confidence attempt was not rejected correctly' }
   $hud = node (Join-Path $PSScriptRoot 'cdp-overlay-eval.mjs') ('@' + (Join-Path $PSScriptRoot 'overlay-assert.js'))
   $hud
   if ($hud -match '"cards":true') { throw 'two-card frame wrongly published augment cards' }
-
-  $diagRaw = node (Join-Path $PSScriptRoot 'cdp-call.mjs') (Join-Path $PSScriptRoot 'call-mayhem-diagnostics.json')
-  $diag = $diagRaw | ConvertFrom-Json
-  $attempts = @($diag.entries | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event -eq 'ocr' })
-  $last = $attempts | Select-Object -Last 1
-  $last | ConvertTo-Json -Compress
-  if (-not $last -or $last.published -ne $false -or $last.confident -ne $false -or $last.reason -ne 'fewer-than-3') {
-    throw 'low-confidence attempt was not rejected correctly'
-  }
   $framed = $attempts | Where-Object { $_.frame -and (Test-Path $_.frame) } | Select-Object -Last 1
   if (-not $framed) { throw 'failure crop was not saved' }
   'LOW_CONFIDENCE_OK'

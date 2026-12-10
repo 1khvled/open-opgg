@@ -254,19 +254,29 @@ fn normalize(value: &str) -> String {
 
 /// Match OCR lines against the catalog. Only title-sized words are considered
 /// so item/ability descriptions cannot masquerade as a card title.
-pub fn detect(lines: &[OcrLine], catalog: &[Augment]) -> Vec<Hit> {
+pub fn detect(lines: &[OcrLine], catalog: &[Augment], width: u32, height: u32) -> Vec<Hit> {
     let mut best: Vec<Hit> = Vec::new();
+    /* Scale the title/slot thresholds with the captured frame. At 1366x768
+    this is ~16 px and 43 px; at 1080p ~23 px and 60 px; at 4K the cap is
+    40 px / 120 px. */
+    let title_min = (height as f32 * 0.021).clamp(12.0, 40.0);
+    let slot_dx = (60.0 * width as f32 / 1920.0).clamp(30.0, 120.0);
+    let slot_dy = (80.0 * height as f32 / 1080.0).clamp(40.0, 160.0);
 
     for line in lines {
-        let title_words: Vec<&OcrWord> = line.words.iter().filter(|w| w.height >= 18.0).collect();
+        let title_words: Vec<&OcrWord> = line
+            .words
+            .iter()
+            .filter(|w| w.height >= title_min)
+            .collect();
         if title_words.is_empty() {
             continue;
         }
         /* OCR often merges two adjacent card titles into one line. Check every
-        window of 1..4 title words instead of only the whole line, so a
+        window of 1..5 title words instead of only the whole line, so a
         merged "Détermination Super-inventeur" still yields both names. */
         for start in 0..title_words.len() {
-            let max_take = 4.min(title_words.len() - start);
+            let max_take = 5.min(title_words.len() - start);
             for take in 1..=max_take {
                 let window = &title_words[start..start + take];
                 let text = window
@@ -339,21 +349,39 @@ pub fn detect(lines: &[OcrLine], catalog: &[Augment]) -> Vec<Hit> {
     }
 
     /* Two catalog entries can match the same painted card (for example
-    "Détermination du titan" and "Détermination du héraut de l'aube").
-    Keep the best-scoring hit per horizontal card slot, then order the three
-    slots left-to-right. */
+    "Détermination du titan" and "Détermination du héraut de l'aube", or
+    "Infernal Soul" / "Infernal Conduit"). Select the best hit per card slot,
+    but reject the slot when a second catalog entry is within 0.03 at the same
+    x/y position. A missing card is safer than a confident wrong one. */
     best.sort_by(|a, b| {
         b.score
             .partial_cmp(&a.score)
             .unwrap_or(std::cmp::Ordering::Equal)
     });
     let mut selected: Vec<Hit> = Vec::new();
-    for hit in best {
+    let mut blocked_slots: Vec<f32> = Vec::new();
+    for hit in &best {
+        if blocked_slots
+            .iter()
+            .any(|blocked| (blocked - hit.x).abs() <= slot_dx)
+        {
+            continue;
+        }
+        let ambiguous = best.iter().any(|other| {
+            other.id != hit.id
+                && (other.x - hit.x).abs() <= slot_dx
+                && (other.y - hit.y).abs() <= slot_dy
+                && other.score >= hit.score - 0.03
+        });
+        if ambiguous {
+            blocked_slots.push(hit.x);
+            continue;
+        }
         if selected
             .iter()
-            .all(|existing| (existing.x - hit.x).abs() > 60.0)
+            .all(|existing| (existing.x - hit.x).abs() > slot_dx)
         {
-            selected.push(hit);
+            selected.push(hit.clone());
         }
         if selected.len() == 3 {
             break;

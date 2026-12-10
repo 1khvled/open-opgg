@@ -25,6 +25,8 @@ use tauri_plugin_deep_link::DeepLinkExt;
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 
 const APP_VERSION: &str = "3.4.4";
+/// The actual desktop app version (Cargo), not the spoofed renderer version.
+const RELEASE_VERSION: &str = env!("CARGO_PKG_VERSION");
 const BROWSER_ARGS: &str =
     "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required --disable-site-isolation-trials --disable-background-networking --disable-component-update --disable-breakpad --no-first-run --disable-sync --disable-extensions --js-flags=--max-old-space-size=256";
 
@@ -69,6 +71,7 @@ struct AppState {
     overlay_enabled: AtomicBool,
     overlay_visible: AtomicBool,
     overlay_auto: AtomicBool,
+    capture_in_progress: AtomicBool,
     started: Instant,
 }
 
@@ -107,6 +110,7 @@ impl AppState {
             overlay_enabled: AtomicBool::new(true),
             overlay_visible: AtomicBool::new(false),
             overlay_auto: AtomicBool::new(false),
+            capture_in_progress: AtomicBool::new(false),
             started: Instant::now(),
         }
     }
@@ -250,7 +254,7 @@ fn mayhem_ocr(
     catalog: &[mayhem::Augment],
 ) -> Result<(Vec<mayhem::OcrLine>, Vec<mayhem::Hit>), String> {
     let mut lines = mayhem::recognize(frame, locale)?;
-    let mut hits = mayhem::detect(&lines, catalog);
+    let mut hits = mayhem::detect(&lines, catalog, frame.width, frame.height);
     let low_score = hits.iter().any(|hit| hit.score < mayhem::MIN_SCORE);
     if hits.len() < 3 || low_score {
         /* A real game screenshot can make the OCR engine return no lines at
@@ -259,7 +263,8 @@ fn mayhem_ocr(
         confident cards. */
         let cropped = mayhem::center_crop(frame);
         if let Ok(cropped_lines) = mayhem::recognize(&cropped, locale) {
-            let cropped_hits = mayhem::detect(&cropped_lines, catalog);
+            let cropped_hits =
+                mayhem::detect(&cropped_lines, catalog, cropped.width, cropped.height);
             let best_min =
                 |items: &[mayhem::Hit]| items.iter().map(|hit| hit.score).fold(1.0f64, f64::min);
             if cropped_hits.len() > hits.len()
@@ -556,6 +561,11 @@ fn replay_overlay_state(app: &AppHandle) {
 }
 
 fn show_overlay(app: &AppHandle) {
+    if let Some(state) = app.try_state::<AppState>() {
+        if state.capture_in_progress.load(Ordering::Relaxed) {
+            return;
+        }
+    }
     if let Some(window) = app.get_webview_window("overlay") {
         if std::env::var("OPEN_OPGG_HEADLESS").is_ok() {
             #[cfg(windows)]
@@ -1005,6 +1015,7 @@ async fn mayhem_watch(app: AppHandle) {
             next_ocr = now + Duration::from_secs(2);
             let catalog = mayhem_catalog(&state).await.unwrap_or_default();
             let attempt_start = Instant::now();
+            state.capture_in_progress.store(true, Ordering::Relaxed);
             let had_overlay = state.overlay_visible.load(Ordering::Relaxed);
             if had_overlay {
                 if let Some(overlay) = app.get_webview_window("overlay") {
@@ -1050,6 +1061,7 @@ async fn mayhem_watch(app: AppHandle) {
                     let _ = overlay::show_no_activate(&overlay);
                 }
             }
+            state.capture_in_progress.store(false, Ordering::Relaxed);
 
             if let Some(frame) = frame {
                 let ocr_start = Instant::now();
@@ -1864,7 +1876,7 @@ async fn opgg_invoke(
             "locale": state.store.lock().unwrap().get_str("i18n").unwrap_or_else(|| "en".into()),
         })),
         "app:update:check" | "app:update:manual" => {
-            member::update_check(&state.http, APP_VERSION).await
+            member::update_check(&state.http, RELEASE_VERSION).await
         }
         "recorder:get-save-dir" => Ok(json!("")),
         "recorder:list-videos" => Ok(json!([])),

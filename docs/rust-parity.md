@@ -94,6 +94,10 @@ once the Rust bridge answers its calls.
 - [x] death identity normalized across summoner/riot IDs; tier watermark
       handles skipped levels
 - [x] low-confidence two-card frame rejected and saved as a failure crop
+- [x] OCR title/slot thresholds scale with resolution (720p and 1440p 3/3)
+- [x] per-slot ambiguity rejection (second catalog entry within 0.03)
+- [x] capture-in-progress guard blocks auto-show/replay
+- [x] update check uses the Cargo release version, not the renderer spoof
 - [x] OCR watcher caches the event and restores it if the overlay is recreated
 - [x] BitBlt capture with a Windows Graphics Capture fallback for black
       exclusive-fullscreen frames
@@ -116,8 +120,8 @@ once the Rust bridge answers its calls.
 
 ## Distribution
 
-- [x] NSIS installer: target/release/bundle/nsis/Open OP.GG_2.4.0_x64-setup.exe
-  (11,927,249 bytes, SHA256 2F9F4E22...53DA34A9); installed 2.4.0 verified
+- [x] NSIS installer: release/Open OP.GG Setup 2.4.1.exe
+  (11,928,742 bytes, SHA256 BE686BA6...7FAB46); installed 2.4.1 verified
 - [ ] portable build
 - [x] app icon and metadata
 - [x] headless smoke test (routes, overlay, memory)

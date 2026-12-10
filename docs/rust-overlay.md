@@ -105,6 +105,18 @@ return a black frame, in which case WGC takes over.
   (`published:false`, `reason:fewer-than-3`), saved as a failure crop, and the
   HUD stays empty.
 
+### 2.4.1 audit follow-ups
+
+- Title-height and slot-spacing thresholds scale with the captured frame
+  (2.1% of height, `60 * width/1920`), so 720p and 1440p offers both work;
+  verified 3/3 at 1280×720 and 2560×1440.
+- A card slot is rejected when a second catalog entry lands within 0.03 at the
+  same x/y. A missing card is preferred over a confident wrong one.
+- `capture_in_progress` blocks auto-show/replay while the HUD is hidden for a
+  capture, preventing the overlay from re-appearing mid-BitBlt.
+- The update check now uses the real Cargo release version instead of the
+  renderer's spoofed `3.4.4`.
+
 ## Real-match diagnostics
 
 Every capture writes one JSON object to

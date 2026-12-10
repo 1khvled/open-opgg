@@ -29,6 +29,8 @@ network; it is an Electron floor, not a full-UI number.
 | Rust 2.3.0 installed, same | 8 | 266.1 MB | - | - |
 | Rust 2.4.0, real frame + WGC + fixes | 8 | 271.3 MB | - | - |
 | Rust 2.4.0 installed, same | 8 | 195.8 MB | - | - |
+| Rust 2.4.1, scaled/ambiguity/capture guard | 8 | 228.1 MB | - | - |
+| Rust 2.4.1 installed, same | 8 | 220.7 MB | - | - |
 | Electron minimal harness + same renderer | 4 | 424.8 MB | 421.6 MB | 0.59 % |
 | Electron OP.GG, loading/error | 14 | 510.2 MB | 309.5 MB | 5.31 % |
 
@@ -44,8 +46,10 @@ Notes:
   Rust and WebView2 process tree, triggered by the main window losing focus.
   Pages fault back in on demand.
 
-Release build 2.4.0: 5 min 09 s, NSIS installer 11,927,249 bytes
-(Open OP.GG_2.4.0_x64-setup.exe, SHA256 2F9F4E22...53DA34A9).
+Release build 2.4.1: 5 min 52 s, NSIS installer 11,928,742 bytes
+(Open OP.GG_2.4.1_x64-setup.exe, SHA256 BE686BA6...7FAB46).
+Build artifacts were removed after installation (project 15.69 GB -> 132 MB);
+the installer and portable exe remain in `release/` and on the Desktop.
 
 Settings migration: `settings.json` was 5,374,685 bytes because dead
 `fileCache.*` blobs were persisted (and injected into every window). The
