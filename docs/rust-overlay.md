@@ -105,6 +105,20 @@ return a black frame, in which case WGC takes over.
   (`published:false`, `reason:fewer-than-3`), saved as a failure crop, and the
   HUD stays empty.
 
+### 2.4.2 lifecycle fixes
+
+- Closing the HUD by any path (close button, parent destroy) now clears
+  `overlay_visible`/`overlay_auto` in the `Destroyed` event, so the next
+  toggle shows the HUD instead of trying to hide a dead window.
+- The global `Shift+Tab` shortcut was removed: it stole a game key and only
+  ever set the HUD permanently click-through. The overlay is click-through by
+  default, and Ctrl+G / Ctrl+Shift+O / tray still toggle it.
+- State replay no longer sleeps a fixed 1400 ms: the shim posts
+  `overlay:ready` after the bundle mounts, and the core replays immediately
+  with a 3 s polling fallback.
+- A 2 s geometry watcher re-docks the full-screen HUD when the game window is
+  moved or resized; it is skipped while hidden or during a capture.
+
 ### 2.4.1 audit follow-ups
 
 - Title-height and slot-spacing thresholds scale with the captured frame

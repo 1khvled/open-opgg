@@ -481,6 +481,11 @@
   // The official shell hides ad iframes with an inline style; keep it even if
   // the bundle is re-served without that tag.
   document.addEventListener('DOMContentLoaded', () => {
+    if (IS_OVERLAY) {
+      /* Tell the Rust core the bundle is mounted so it can replay the
+         champion/route state immediately instead of guessing a delay. */
+      sendRust('overlay:ready');
+    }
     try {
       const style = document.createElement('style');
       style.textContent = '#side-ads,[id^="ads-container"],[data-ad],iframe[src*="ads"],iframe[src*="doubleclick"]{display:none!important}';

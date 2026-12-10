@@ -1,7 +1,7 @@
 {
   "name": "open-opgg-rust",
   "private": true,
-  "version": "2.4.1",
+  "version": "2.4.2",
   "description": "Build tooling for the Rust rewrite",
   "scripts": {
     "import-assets": "node tools/import-assets.mjs",

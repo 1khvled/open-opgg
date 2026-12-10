@@ -98,6 +98,10 @@ once the Rust bridge answers its calls.
 - [x] per-slot ambiguity rejection (second catalog entry within 0.03)
 - [x] capture-in-progress guard blocks auto-show/replay
 - [x] update check uses the Cargo release version, not the renderer spoof
+- [x] overlay flags cleared on Destroyed (no stale visible state)
+- [x] overlay:ready replay replaces the fixed 1400 ms delay
+- [x] game-window move/resize re-docks the HUD every 2 s
+- [x] global Shift+Tab hijack removed
 - [x] OCR watcher caches the event and restores it if the overlay is recreated
 - [x] BitBlt capture with a Windows Graphics Capture fallback for black
       exclusive-fullscreen frames
@@ -120,8 +124,10 @@ once the Rust bridge answers its calls.
 
 ## Distribution
 
-- [x] NSIS installer: release/Open OP.GG Setup 2.4.1.exe
-  (11,928,742 bytes, SHA256 BE686BA6...7FAB46); installed 2.4.1 verified
+- [x] NSIS installer: release/Open OP.GG Setup 2.4.2.exe
+  (11,928,541 bytes, SHA256 97BEE2C1...9D30FD); installed 2.4.2 verified
+- [x] GitHub release v2.4.2 published with setup + portable assets, so
+      app:update:check returns the real latest tag
 - [ ] portable build
 - [x] app icon and metadata
 - [x] headless smoke test (routes, overlay, memory)

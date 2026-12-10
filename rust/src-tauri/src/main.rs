@@ -71,6 +71,7 @@ struct AppState {
     overlay_enabled: AtomicBool,
     overlay_visible: AtomicBool,
     overlay_auto: AtomicBool,
+    overlay_ready: AtomicBool,
     capture_in_progress: AtomicBool,
     started: Instant,
 }
@@ -110,6 +111,7 @@ impl AppState {
             overlay_enabled: AtomicBool::new(true),
             overlay_visible: AtomicBool::new(false),
             overlay_auto: AtomicBool::new(false),
+            overlay_ready: AtomicBool::new(false),
             capture_in_progress: AtomicBool::new(false),
             started: Instant::now(),
         }
@@ -474,6 +476,8 @@ fn create_main_window(app: &AppHandle, state: &AppState) -> tauri::Result<Webvie
 fn create_overlay_window(app: &AppHandle, state: &AppState) -> tauri::Result<WebviewWindow> {
     let init = bootstrap_js(state);
     let args = browser_args();
+    /* A new page must report ready before its state is replayed. */
+    state.overlay_ready.store(false, Ordering::Relaxed);
     let window =
         WebviewWindowBuilder::new(app, "overlay", WebviewUrl::App("overlay/index.html".into()))
             .title("OP.GG Overlay")
@@ -502,7 +506,19 @@ fn create_overlay_window(app: &AppHandle, state: &AppState) -> tauri::Result<Web
 fn replay_overlay_state(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(1400)).await;
+        /* The overlay shim posts overlay:ready once its bundle is mounted.
+        Waiting for it removes the fixed 1400 ms race; the loop is only a
+        fallback for a page that never reports (3 s max, 100 ms step). */
+        for _ in 0..30 {
+            let ready = app
+                .try_state::<AppState>()
+                .map(|state| state.overlay_ready.load(Ordering::Relaxed))
+                .unwrap_or(false);
+            if ready {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
         let state = app.state::<AppState>();
         let event = state.last_champions_event.lock().unwrap().clone();
         if let Some(event) = event {
@@ -708,9 +724,8 @@ fn register_shortcuts(app: &AppHandle) -> tauri::Result<()> {
         Some(Modifiers::CONTROL | Modifiers::SHIFT),
         Code::KeyO,
     ));
-    let _ = app
-        .global_shortcut()
-        .register(Shortcut::new(Some(Modifiers::SHIFT), Code::Tab));
+    /* Shift+Tab is not registered: it stole a game/scoreboard key globally
+    and only ever made the HUD permanently click-through. */
     Ok(())
 }
 
@@ -843,6 +858,49 @@ fn publish_mayhem(app: &AppHandle, state: &AppState, hits: &[mayhem::Hit]) {
 /// Watches Mayhem level-ups, captures the game client without the overlay on
 /// top, OCRs the three augment titles and publishes the official
 /// `lol:mayhem.gepEvent` status. No game-process access.
+/// Keeps the full-screen HUD aligned when the game window is moved or its
+/// resolution changes. The poll is cheap (two Win32 rect reads every 2 s) and
+/// does nothing while the HUD is hidden or a capture is in flight.
+async fn overlay_geometry_watch(app: AppHandle) {
+    loop {
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        let Some(state) = app.try_state::<AppState>() else {
+            continue;
+        };
+        if !state.overlay_visible.load(Ordering::Relaxed)
+            || state.capture_in_progress.load(Ordering::Relaxed)
+        {
+            continue;
+        }
+        let Some(window) = app.get_webview_window("overlay") else {
+            continue;
+        };
+        let Some(hwnd) = overlay::find_league_window() else {
+            continue;
+        };
+        let Some(rect) = overlay::league_client_rect(hwnd) else {
+            continue;
+        };
+        if !rect.is_usable() {
+            continue;
+        }
+        let mismatch = window
+            .outer_position()
+            .map(|pos| (pos.x - rect.x).abs() > 2 || (pos.y - rect.y).abs() > 2)
+            .unwrap_or(true)
+            || window
+                .inner_size()
+                .map(|size| {
+                    (size.width as i32 - rect.width).abs() > 2
+                        || (size.height as i32 - rect.height).abs() > 2
+                })
+                .unwrap_or(true);
+        if mismatch {
+            let _ = overlay::reset_overlay(&window);
+        }
+    }
+}
+
 async fn mayhem_watch(app: AppHandle) {
     let warm_locale = {
         let state = app.state::<AppState>();
@@ -1991,6 +2049,13 @@ fn opgg_send(
     payload: Value,
 ) -> Result<(), String> {
     match channel.as_str() {
+        "overlay:ready" => {
+            if window.label() == "overlay" {
+                if let Some(state) = app.try_state::<AppState>() {
+                    state.overlay_ready.store(true, Ordering::Relaxed);
+                }
+            }
+        }
         "window-minimize" => {
             let _ = window.minimize();
         }
@@ -2131,8 +2196,6 @@ fn main() {
                 || shortcut.matches(Modifiers::CONTROL | Modifiers::SHIFT, Code::KeyO)
             {
                 toggle_overlay(app);
-            } else if shortcut.matches(Modifiers::SHIFT, Code::Tab) {
-                set_overlay_ignore(app, true);
             }
         })
         .build();
@@ -2198,6 +2261,9 @@ fn main() {
             tauri::async_runtime::spawn(mayhem_watch(handle));
 
             let handle = app.handle().clone();
+            tauri::async_runtime::spawn(overlay_geometry_watch(handle));
+
+            let handle = app.handle().clone();
             tauri::async_runtime::spawn(detect_geo(handle));
 
             Ok(())
@@ -2206,7 +2272,16 @@ fn main() {
             if window.label() == "overlay" {
                 match event {
                     WindowEvent::CloseRequested { .. } => append_log("overlay CloseRequested"),
-                    WindowEvent::Destroyed => append_log("overlay Destroyed"),
+                    WindowEvent::Destroyed => {
+                        /* Closing the HUD by any path must clear the flags;
+                        otherwise the next toggle thinks it is still open. */
+                        append_log("overlay Destroyed");
+                        if let Some(state) = window.app_handle().try_state::<AppState>() {
+                            state.overlay_visible.store(false, Ordering::Relaxed);
+                            state.overlay_auto.store(false, Ordering::Relaxed);
+                            state.overlay_ready.store(false, Ordering::Relaxed);
+                        }
+                    }
                     _ => {}
                 }
             }

@@ -7,6 +7,10 @@ try {
   Get-Process -Name 'open-opgg' -ErrorAction SilentlyContinue | Stop-Process -Force
   Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'mock-lcu\server.mjs' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
   Get-Process -Name 'powershell' -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -eq 'Mayhem OCR Test' } | Stop-Process -Force
+  # A previous WebView2 can keep the debug port for a moment; wait it out.
+  for ($i = 0; $i -lt 20; $i += 1) {
+    try { Invoke-WebRequest 'http://127.0.0.1:9222/json' -UseBasicParsing -TimeoutSec 1 | Out-Null; Start-Sleep -Milliseconds 500 } catch { break }
+  }
   $mockDir = Join-Path $root 'rust\tools\mock-lcu'
   Remove-Item (Join-Path $mockDir 'phase.txt') -Force -ErrorAction SilentlyContinue
   $env:MOCK_PHASE = 'InProgress'; $env:MOCK_QUEUE = '2400'; $env:MOCK_MAP = 'KIWI'; $env:MOCK_LCU_PORT = '29999'; $env:MOCK_LEVEL = '3'; $env:MOCK_DEAD = 'false'; $env:MOCK_LOCALE = 'en_US'
@@ -29,8 +33,9 @@ try {
 
   $app = Start-Process -FilePath $Exe -PassThru
   $overlayReady = $false
-  for ($i = 0; $i -lt 20; $i += 1) {
+  for ($i = 0; $i -lt 30; $i += 1) {
     Start-Sleep -Seconds 1
+    if (-not (Get-Process -Id $app.Id -ErrorAction SilentlyContinue)) { throw 'app exited before the overlay appeared' }
     try {
       $pages = (Invoke-WebRequest 'http://127.0.0.1:9222/json' -UseBasicParsing).Content | ConvertFrom-Json
       if ($pages | Where-Object { $_.url -match 'overlay/index.html' }) { $overlayReady = $true; break }
@@ -63,6 +68,9 @@ try {
   $pages = (Invoke-WebRequest 'http://127.0.0.1:9222/json' -UseBasicParsing).Content | ConvertFrom-Json
   if ($pages | Where-Object { $_.url -match 'overlay/index.html' }) { throw 'overlay did not auto-hide' }
   'AUTO_HIDE_OK'
+  $state = node (Join-Path $PSScriptRoot 'cdp-call.mjs') (Join-Path $PSScriptRoot 'call-overlay-status.json') | ConvertFrom-Json
+  if ($state.visible -ne $false) { throw 'overlay status still reports visible after auto-hide' }
+  'OVERLAY_STATE_OK'
 }
 finally {
   foreach ($rootId in @($app.Id, $form.Id, $server.Id)) {

@@ -31,6 +31,8 @@ network; it is an Electron floor, not a full-UI number.
 | Rust 2.4.0 installed, same | 8 | 195.8 MB | - | - |
 | Rust 2.4.1, scaled/ambiguity/capture guard | 8 | 228.1 MB | - | - |
 | Rust 2.4.1 installed, same | 8 | 220.7 MB | - | - |
+| Rust 2.4.2 lifecycle fixes | 8 | 193.3 MB | - | - |
+| Rust 2.4.2 installed, same | 8 | 131.8 MB | - | - |
 | Electron minimal harness + same renderer | 4 | 424.8 MB | 421.6 MB | 0.59 % |
 | Electron OP.GG, loading/error | 14 | 510.2 MB | 309.5 MB | 5.31 % |
 
@@ -48,6 +50,10 @@ Notes:
 
 Release build 2.4.1: 5 min 52 s, NSIS installer 11,928,742 bytes
 (Open OP.GG_2.4.1_x64-setup.exe, SHA256 BE686BA6...7FAB46).
+
+Release build 2.4.2: 8 min 38 s, NSIS installer 11,928,541 bytes
+(Open OP.GG_2.4.2_x64-setup.exe, SHA256 97BEE2C1...9D30FD). The installed
+real-frame run measured 131.8 MB after the idle trim.
 Build artifacts were removed after installation (project 15.69 GB -> 132 MB);
 the installer and portable exe remain in `release/` and on the Desktop.
 
