@@ -53,6 +53,19 @@ try {
   if ($hud -notmatch [regex]::Escape($expected)) { throw "Mayhem OCR HUD did not render the three cards: $hud" }
   "HUD_OK $hud"
 
+  $diagRaw = node (Join-Path $PSScriptRoot 'cdp-call.mjs') (Join-Path $PSScriptRoot 'call-mayhem-diagnostics.json')
+  $diag = $null
+  try { $diag = $diagRaw | ConvertFrom-Json } catch {}
+  if (-not $diag -or -not $diag.entries -or $diag.entries.Count -eq 0) {
+    throw "mayhem diagnostics empty: $diagRaw"
+  }
+  $lastDiag = $null
+  try { $lastDiag = $diag.entries[-1] | ConvertFrom-Json } catch {}
+  if (-not $lastDiag -or $lastDiag.event -ne 'ocr' -or -not $lastDiag.published -or -not $lastDiag.confident) {
+    throw "last mayhem diagnostic is not a confident publish: $($diag.entries[-1])"
+  }
+  "DIAG source=$($lastDiag.source) capture_ms=$($lastDiag.capture_ms) ocr_ms=$($lastDiag.ocr_ms) total_ms=$($lastDiag.total_ms) hits=$($lastDiag.hits.Count)"
+
   # The skill panel needs a next ability level; level 3 with three ability
   # points makes it null. Nudge the mock to level 4 after the cards are up.
   curl.exe -s -k 'https://127.0.0.1:29999/__state?level=4' | Out-Null

@@ -87,8 +87,30 @@ the cards from the screen:
 
 No game-process access, no injection, no upload: the frame stays in memory and
 OCR is local. Borderless/windowed is required; exclusive-fullscreen BitBlt can
-return a black frame, in which case OCR simply finds nothing (the catalog panel
-still works).
+return a black frame, in which case WGC takes over.
+
+## Real-match diagnostics
+
+Every capture writes one JSON object to
+`%APPDATA%\open-opgg\logs\mayhem.jsonl`:
+
+```json
+{"at":"...","event":"ocr","level":3,"dead":false,"source":"wgc",
+ "capture_ms":917,"ocr_ms":123,"total_ms":1758,"catalog":277,
+ "hits":[{"id":1401,"name":"Growth Spurt","score":1.0,"x":66}],
+ "confident":true,"published":true}
+```
+
+- `source` is `bitblt`, `wgc`, `screen-test` or `wgc-test`.
+- `capture_ms` / `ocr_ms` / `total_ms` are wall-clock measurements.
+- `confident` requires exactly three hits, each `score >= 0.9`, in three
+  distinct horizontal slots. Low-confidence results are **not published**; they
+  are logged with `published:false`, `reason`, and (up to three per game) a
+  cropped `mayhem-fail-*.png` next to the log.
+- `mayhem:diagnostics` returns the last 50 entries; the file rotates at 5 MB.
+
+This is the data needed to measure OCR accuracy and latency in a real match
+instead of guessing from screenshots.
 
 ## Verified (no League client)
 
@@ -127,6 +149,9 @@ still works).
   (forced WGC); the installed 2.2.1 French build passes at 241.8 MB.
 - Release 2.2.2: item/skill feed active; real-frame WGC smoke shows
   `itemIcons:3`, `skillVisible:1`, 280.6 MB release / 283.6 MB installed.
+- Release 2.3.0: diagnostics + confidence gate. Real-frame WGC smoke:
+  `DIAG source=wgc-test capture_ms=606 ocr_ms=121 total_ms=778 hits=3`,
+  `AUTO_HIDE_OK`, 247.3 MB release / 266.1 MB installed.
 - WGC forced path: `mayhem-smoke.ps1 -Wgc` -> `HUD_OK`, `AUTO_HIDE_OK`.
 - `mayhem-smoke.ps1 -Locale fr_FR` covers the localized path; the English
   default remains `en_US`.

@@ -25,6 +25,8 @@ network; it is an Electron floor, not a full-UI number.
 | Rust 2.2.1 installed, real frame + WGC | 8 | 239.8 MB | - | - |
 | Rust 2.2.2, real frame + WGC + item/skill feed | 8 | 280.6 MB | - | - |
 | Rust 2.2.2 installed, same | 8 | 283.6 MB | - | - |
+| Rust 2.3.0, real frame + WGC + diagnostics | 8 | 247.3 MB | - | - |
+| Rust 2.3.0 installed, same | 8 | 266.1 MB | - | - |
 | Electron minimal harness + same renderer | 4 | 424.8 MB | 421.6 MB | 0.59 % |
 | Electron OP.GG, loading/error | 14 | 510.2 MB | 309.5 MB | 5.31 % |
 
@@ -40,8 +42,8 @@ Notes:
   Rust and WebView2 process tree, triggered by the main window losing focus.
   Pages fault back in on demand.
 
-Release build 2.2.2: 2 min 38 s, NSIS installer 11,904,372 bytes
-(Open OP.GG_2.2.2_x64-setup.exe, SHA256 7E1CB96D...B716AC).
+Release build 2.3.0: 2 min 53 s, NSIS installer 11,926,178 bytes
+(Open OP.GG_2.3.0_x64-setup.exe, SHA256 8AE55228...D282CB).
 
 The 2.2.1 Mayhem smoke runs the OCR watcher against a mock LCU, renders the
 three augment cards, then auto-hides the overlay: 145.6 MB / 8 processes in

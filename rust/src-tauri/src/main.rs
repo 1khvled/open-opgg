@@ -840,6 +840,7 @@ async fn mayhem_watch(app: AppHandle) {
     let mut last_level = 0i64;
     let mut pending_level = 0i64;
     let mut was_dead = false;
+    let mut fail_shots = 0usize;
     let mut event_active = false;
     let mut capture_until: Option<Instant> = None;
     let mut next_ocr = Instant::now();
@@ -867,6 +868,7 @@ async fn mayhem_watch(app: AppHandle) {
             last_level = 0;
             pending_level = 0;
             was_dead = false;
+            fail_shots = 0;
             capture_until = None;
             tokio::time::sleep(Duration::from_secs(2)).await;
             continue;
@@ -941,6 +943,7 @@ async fn mayhem_watch(app: AppHandle) {
             && now >= next_ocr
         {
             next_ocr = now + Duration::from_secs(2);
+            let attempt_start = Instant::now();
             let had_overlay = state.overlay_visible.load(Ordering::Relaxed);
             if had_overlay {
                 if let Some(overlay) = app.get_webview_window("overlay") {
@@ -949,26 +952,34 @@ async fn mayhem_watch(app: AppHandle) {
                 tokio::time::sleep(Duration::from_millis(180)).await;
             }
 
+            let mut capture_source = "none";
             let frame = if let Ok(title) = std::env::var("OPEN_OPGG_MAYHEM_TEST_WINDOW") {
                 if std::env::var("OPEN_OPGG_MAYHEM_FORCE_WGC").is_ok() {
+                    capture_source = "wgc-test";
                     mayhem::window_hwnd(&title).and_then(|hwnd| mayhem::capture_wgc(hwnd).ok())
                 } else {
+                    capture_source = "screen-test";
                     mayhem::window_screen_rect(&title)
                         .and_then(|(x, y, width, height)| mayhem::capture_rect(x, y, width, height))
                         .ok()
                 }
+            } else if let Some(hwnd) = overlay::find_league_window() {
+                if let Some(rect) = overlay::league_client_rect(hwnd) {
+                    capture_source = "bitblt";
+                    let mut frame =
+                        mayhem::capture_rect(rect.x, rect.y, rect.width, rect.height).ok();
+                    if frame.as_ref().map(mayhem::is_mostly_black).unwrap_or(true) {
+                        capture_source = "wgc";
+                        frame = mayhem::capture_wgc(hwnd).ok();
+                    }
+                    frame
+                } else {
+                    None
+                }
             } else {
-                overlay::find_league_window().and_then(|hwnd| {
-                    overlay::league_client_rect(hwnd).and_then(|rect| {
-                        let mut frame =
-                            mayhem::capture_rect(rect.x, rect.y, rect.width, rect.height).ok();
-                        if frame.as_ref().map(mayhem::is_mostly_black).unwrap_or(true) {
-                            frame = mayhem::capture_wgc(hwnd).ok();
-                        }
-                        frame
-                    })
-                })
+                None
             };
+            let capture_ms = attempt_start.elapsed().as_millis() as u64;
 
             if had_overlay {
                 if let Some(overlay) = app.get_webview_window("overlay") {
@@ -981,20 +992,46 @@ async fn mayhem_watch(app: AppHandle) {
 
             if let Some(frame) = frame {
                 let catalog = mayhem_catalog(&state).await.unwrap_or_default();
+                let ocr_start = Instant::now();
                 match mayhem_ocr(&frame, &client_locale, &catalog) {
                     Ok((lines, hits)) => {
-                        append_log(&format!(
-                            "mayhem: OCR level={level} locale={client_locale} catalog={} lines={:?} hits={}",
-                            catalog.len(),
-                            lines.iter().map(|line| line.text.as_str()).collect::<Vec<_>>(),
-                            hits.len()
-                        ));
-                        if hits.len() >= 3 {
+                        let ocr_ms = ocr_start.elapsed().as_millis() as u64;
+                        let confident = hits.len() == 3
+                            && hits.iter().all(|hit| hit.score >= mayhem::MIN_SCORE);
+                        let hit_json: Vec<Value> = hits
+                            .iter()
+                            .map(|hit| {
+                                json!({
+                                    "id": hit.id,
+                                    "name": hit.name,
+                                    "score": hit.score,
+                                    "x": hit.x
+                                })
+                            })
+                            .collect();
+                        let mut entry = json!({
+                            "event": "ocr",
+                            "level": level,
+                            "pending": pending_level,
+                            "dead": dead,
+                            "source": capture_source,
+                            "capture_ms": capture_ms,
+                            "ocr_ms": ocr_ms,
+                            "catalog": catalog.len(),
+                            "lines": lines.iter().map(|line| line.text.as_str()).collect::<Vec<_>>(),
+                            "hits": hit_json,
+                            "confident": confident
+                        });
+
+                        if confident {
                             publish_mayhem(&app, &state, &hits);
                             std::thread::spawn(trim_working_set);
                             event_active = true;
                             pending_level = 0;
                             capture_until = None;
+                            entry["published"] = json!(true);
+                            entry["total_ms"] = json!(attempt_start.elapsed().as_millis() as u64);
+                            mayhem_log(&entry);
                             append_log(&format!(
                                 "mayhem: published {}",
                                 hits.iter()
@@ -1002,10 +1039,53 @@ async fn mayhem_watch(app: AppHandle) {
                                     .collect::<Vec<_>>()
                                     .join(" | ")
                             ));
+                        } else {
+                            entry["published"] = json!(false);
+                            entry["reason"] = json!(if hits.len() < 3 {
+                                "fewer-than-3"
+                            } else {
+                                "low-confidence"
+                            });
+                            if fail_shots < 3 {
+                                let path = mayhem_log_path().with_file_name(format!(
+                                    "mayhem-fail-{}.png",
+                                    chrono::Utc::now().timestamp_millis()
+                                ));
+                                let cropped = mayhem::center_crop(&frame);
+                                if mayhem::save_png(&cropped, &path.to_string_lossy()).is_ok() {
+                                    entry["frame"] = json!(path.to_string_lossy());
+                                    fail_shots += 1;
+                                }
+                            }
+                            mayhem_log(&entry);
+                            append_log(&format!(
+                                "mayhem: skipped OCR ({}): {:?}",
+                                entry["reason"],
+                                hits.iter().map(|hit| hit.name.as_str()).collect::<Vec<_>>()
+                            ));
                         }
                     }
-                    Err(error) => append_log(&format!("mayhem: OCR failed: {error}")),
+                    Err(error) => {
+                        mayhem_log(&json!({
+                            "event": "ocr-error",
+                            "level": level,
+                            "dead": dead,
+                            "source": capture_source,
+                            "capture_ms": capture_ms,
+                            "error": error
+                        }));
+                        append_log(&format!("mayhem: OCR failed: {error}"));
+                    }
                 }
+            } else {
+                mayhem_log(&json!({
+                    "event": "capture-error",
+                    "level": level,
+                    "dead": dead,
+                    "source": capture_source,
+                    "capture_ms": capture_ms,
+                    "error": "no frame"
+                }));
             }
         }
 
@@ -1309,6 +1389,44 @@ fn arg_str(args: &[Value], index: usize) -> Option<String> {
     args.get(index)
         .and_then(|v| v.as_str())
         .map(|s| s.to_string())
+}
+
+fn mayhem_log_path() -> PathBuf {
+    dirs::config_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("open-opgg")
+        .join("logs")
+        .join("mayhem.jsonl")
+}
+
+/// Structured, append-only diagnostics for the OCR watcher. One JSON object per
+/// line so a real match can be analysed without guessing from text logs.
+fn mayhem_log(entry: &Value) {
+    let path = mayhem_log_path();
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if let Ok(meta) = std::fs::metadata(&path) {
+        if meta.len() > 5 * 1024 * 1024 {
+            let rotated = path.with_extension("jsonl.1");
+            let _ = std::fs::rename(&path, rotated);
+        }
+    }
+    let mut line = entry.clone();
+    if let Some(object) = line.as_object_mut() {
+        object.insert(
+            "at".into(),
+            json!(chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)),
+        );
+    }
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+    {
+        use std::io::Write;
+        let _ = writeln!(file, "{}", line);
+    }
 }
 
 fn append_log(line: &str) {
@@ -1744,6 +1862,15 @@ async fn opgg_invoke(
                 "lines": lines.iter().map(|line| line.text.clone()).collect::<Vec<_>>(),
                 "matches": hits,
                 "event": mayhem::event(&hits, &locale)
+            }))
+        }
+        "mayhem:diagnostics" => {
+            let path = mayhem_log_path();
+            let content = std::fs::read_to_string(&path).unwrap_or_default();
+            let entries: Vec<&str> = content.lines().rev().take(50).collect();
+            Ok(json!({
+                "path": path.to_string_lossy(),
+                "entries": entries.into_iter().rev().collect::<Vec<_>>()
             }))
         }
         "mayhem:event" => Ok(state

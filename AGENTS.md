@@ -60,7 +60,7 @@ user's League client or their own app instance.
 - Keep the Electron preload surface (`window.app`, `window.api`, `window.game`)
   compatible; the official renderer is unmodified.
 
-## Known gaps (as of the Rust 2.2.2 build)
+## Known gaps (as of the Rust 2.3.0 build)
 
 - Overlay window renders the official HUD (gold diff, augment catalog, bench,
   item/skill shells) and fits the game window. The three offered Mayhem cards
@@ -69,6 +69,9 @@ user's League client or their own app instance.
   with a Windows Graphics Capture fallback for exclusive-fullscreen frames and
   a middle-band crop for large card art. See `docs/rust-overlay.md`.
 - `stats`, `collections` and `quickplay` need a signed-in member session.
+- OCR accuracy/latency in a live match is still unmeasured. The watcher writes
+  structured diagnostics to `%APPDATA%\open-opgg\logs\mayhem.jsonl`; read
+  them from the first real game before making 1:1 claims.
 - Live 5v5 observer panels are unverified; Practice Tool has no observer feed.
 - Native DirectX overlay hooking is intentionally not implemented.
 

@@ -113,8 +113,8 @@ once the Rust bridge answers its calls.
 
 ## Distribution
 
-- [x] NSIS installer: target/release/bundle/nsis/Open OP.GG_2.2.2_x64-setup.exe
-  (11,904,372 bytes, SHA256 7E1CB96D...B716AC); installed 2.2.2 verified
+- [x] NSIS installer: target/release/bundle/nsis/Open OP.GG_2.3.0_x64-setup.exe
+  (11,926,178 bytes, SHA256 8AE55228...D282CB); installed 2.3.0 verified
 - [ ] portable build
 - [x] app icon and metadata
 - [x] headless smoke test (routes, overlay, memory)
@@ -140,7 +140,12 @@ once the Rust bridge answers its calls.
   -Real`): Growth Spurt/Dawnbringer's Resolve/Recursion cards; gold diff,
   benchmark (CS/Min + Gold/Min), augment, item build (3 icons) and skill
   (1 visible icon after level-4 refresh) panels true; `AUTO_HIDE_OK`;
-  280.6 MB release / 283.6 MB installed.
+  247.3 MB release / 266.1 MB installed. Diagnostics: `source=wgc-test
+  capture_ms=606 ocr_ms=121 total_ms=778 hits=3`.
+- `mayhem:diagnostics` + `%APPDATA%\open-opgg\logs\mayhem.jsonl` capture
+  source, capture/OCR/total latency, hits, confidence and publish decision;
+  low-confidence results are skipped and saved as cropped failure PNGs (max 3
+  per game).
 - Scripts: `rust/tools/mayhem-smoke.ps1` (en_US default, `-Locale fr_FR`,
   `-Wgc`, `-Real`) and `rust/tools/mayhem-real-frame.ps1`.
 

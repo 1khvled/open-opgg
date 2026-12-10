@@ -28,6 +28,8 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, GetWindowRect};
 
 const CATALOG_URL: &str = "https://lol-api-champion.op.gg/api/meta/aram-augments";
+/// Minimum per-card confidence accepted before the HUD is allowed to publish.
+pub const MIN_SCORE: f64 = 0.9;
 
 /// WinRT OCR engine creation loads the language model; keep one engine per
 /// locale for the life of the process so the first in-game capture does not pay
@@ -410,6 +412,17 @@ pub fn crop(frame: &Frame, x: u32, y: u32, width: u32, height: u32) -> Frame {
         height,
         pixels,
     }
+}
+
+/// Save a frame (or crop) as PNG for diagnostics. Local only.
+pub fn save_png(frame: &Frame, path: &str) -> Result<(), String> {
+    let mut rgba = Vec::with_capacity(frame.pixels.len());
+    for pixel in frame.pixels.chunks_exact(4) {
+        rgba.extend_from_slice(&[pixel[2], pixel[1], pixel[0], 255]);
+    }
+    let image = image::RgbaImage::from_raw(frame.width, frame.height, rgba)
+        .ok_or_else(|| "diagnostics: bad frame size".to_string())?;
+    image.save(path).map_err(|error| error.to_string())
 }
 
 /// The middle band that carries the augment card titles and descriptions.
