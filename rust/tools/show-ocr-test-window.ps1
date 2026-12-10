@@ -11,7 +11,7 @@ if ($mode -eq 'real') {
   $form.StartPosition = 'Manual'
   $form.Location = New-Object System.Drawing.Point 0,0
 } else {
-  $frame = if ($mode -eq 'fr') { 'mayhem-window-frame-fr.png' } else { 'mayhem-window-frame.png' }
+  $frame = if ($mode -eq 'fr') { 'mayhem-window-frame-fr.png' } elseif ($mode -eq 'two') { 'mayhem-window-frame-two.png' } else { 'mayhem-window-frame.png' }
   $image = Join-Path $root ('docs\verify\' + $frame)
   $form.ClientSize = New-Object System.Drawing.Size 1000,300
   $form.FormBorderStyle = 'FixedSingle'

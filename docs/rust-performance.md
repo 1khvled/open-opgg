@@ -27,6 +27,8 @@ network; it is an Electron floor, not a full-UI number.
 | Rust 2.2.2 installed, same | 8 | 283.6 MB | - | - |
 | Rust 2.3.0, real frame + WGC + diagnostics | 8 | 247.3 MB | - | - |
 | Rust 2.3.0 installed, same | 8 | 266.1 MB | - | - |
+| Rust 2.4.0, real frame + WGC + fixes | 8 | 271.3 MB | - | - |
+| Rust 2.4.0 installed, same | 8 | 195.8 MB | - | - |
 | Electron minimal harness + same renderer | 4 | 424.8 MB | 421.6 MB | 0.59 % |
 | Electron OP.GG, loading/error | 14 | 510.2 MB | 309.5 MB | 5.31 % |
 
@@ -42,8 +44,14 @@ Notes:
   Rust and WebView2 process tree, triggered by the main window losing focus.
   Pages fault back in on demand.
 
-Release build 2.3.0: 2 min 53 s, NSIS installer 11,926,178 bytes
-(Open OP.GG_2.3.0_x64-setup.exe, SHA256 8AE55228...D282CB).
+Release build 2.4.0: 5 min 09 s, NSIS installer 11,927,249 bytes
+(Open OP.GG_2.4.0_x64-setup.exe, SHA256 2F9F4E22...53DA34A9).
+
+Settings migration: `settings.json` was 5,374,685 bytes because dead
+`fileCache.*` blobs were persisted (and injected into every window). The
+renderer never read them back. 2.4.0 purges them on startup and ignores new
+file-cache writes: the file is now 81,172 bytes, and the overlay bootstrap no
+longer carries the 5 MB blob.
 
 The 2.2.1 Mayhem smoke runs the OCR watcher against a mock LCU, renders the
 three augment cards, then auto-hides the overlay: 145.6 MB / 8 processes in

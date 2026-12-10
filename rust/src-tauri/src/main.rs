@@ -81,8 +81,14 @@ impl AppState {
             .user_agent("OP.GG Desktop App")
             .build()
             .unwrap_or_else(|_| reqwest::Client::new());
+        let mut store = store::Store::load();
+        /* The renderer's fileCache reads were never wired to these keys; they
+        were only bloating settings.json (5.3 MB on this machine) and the
+        bootstrap injected into every window. Fetch meta over the network
+        instead and keep the store small. */
+        store.remove_prefix("fileCache.");
         Self {
-            store: Mutex::new(store::Store::load()),
+            store: Mutex::new(store),
             lcu: Mutex::new(Lcu::new()),
             http,
             last_champion: Mutex::new(None),
@@ -210,6 +216,34 @@ fn opgg_locale(locale: &str) -> String {
     .to_string()
 }
 
+fn identity_keys(value: &Value) -> Vec<String> {
+    let mut keys = Vec::new();
+    for field in ["summonerName", "riotIdGameName", "riotId", "name"] {
+        if let Some(text) = value.get(field).and_then(|item| item.as_str()) {
+            let key = text
+                .trim()
+                .to_lowercase()
+                .split('#')
+                .next()
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            if !key.is_empty() {
+                keys.push(key);
+            }
+        }
+    }
+    keys
+}
+
+fn same_player(active: &Value, player: &Value) -> bool {
+    let active_keys = identity_keys(active);
+    let player_keys = identity_keys(player);
+    active_keys
+        .iter()
+        .any(|key| player_keys.iter().any(|other| other == key))
+}
+
 fn mayhem_ocr(
     frame: &mayhem::Frame,
     locale: &str,
@@ -217,15 +251,20 @@ fn mayhem_ocr(
 ) -> Result<(Vec<mayhem::OcrLine>, Vec<mayhem::Hit>), String> {
     let mut lines = mayhem::recognize(frame, locale)?;
     let mut hits = mayhem::detect(&lines, catalog);
-    if hits.len() < 3 {
+    let low_score = hits.iter().any(|hit| hit.score < mayhem::MIN_SCORE);
+    if hits.len() < 3 || low_score {
         /* A real game screenshot can make the OCR engine return no lines at
         all because of the large card art. The middle title band is a much
         cleaner input; use it when the full frame does not produce three
-        cards. */
+        confident cards. */
         let cropped = mayhem::center_crop(frame);
         if let Ok(cropped_lines) = mayhem::recognize(&cropped, locale) {
             let cropped_hits = mayhem::detect(&cropped_lines, catalog);
-            if cropped_hits.len() > hits.len() {
+            let best_min =
+                |items: &[mayhem::Hit]| items.iter().map(|hit| hit.score).fold(1.0f64, f64::min);
+            if cropped_hits.len() > hits.len()
+                || (cropped_hits.len() == hits.len() && best_min(&cropped_hits) > best_min(&hits))
+            {
                 lines = cropped_lines;
                 hits = cropped_hits;
             }
@@ -239,11 +278,16 @@ async fn mayhem_catalog_for(
     locale: &str,
 ) -> Result<Vec<mayhem::Augment>, String> {
     let localized = opgg_locale(locale);
-    let mut catalog = mayhem::fetch_catalog(&state.http, "en_US").await?;
+    let mut catalog = mayhem::fetch_catalog(&state.http, &localized)
+        .await
+        .unwrap_or_default();
     if localized != "en_US" {
-        if let Ok(local) = mayhem::fetch_catalog(&state.http, &localized).await {
-            catalog.extend(local);
+        if let Ok(english) = mayhem::fetch_catalog(&state.http, "en_US").await {
+            catalog.extend(english);
         }
+    }
+    if catalog.is_empty() {
+        return Err("aram-augments: both catalog fetches failed".to_string());
     }
     Ok(catalog)
 }
@@ -252,18 +296,19 @@ async fn mayhem_catalog(state: &AppState) -> Result<Vec<mayhem::Augment>, String
     /* The game card titles use the League client language, not the OP.GG
     settings language. The LCU reports it as fr_FR/ko_KR/...; fall back to
     the app locale when the client is not connected. */
-    let locale = {
+    let client_locale = {
         let lcu = state.lcu.lock().unwrap();
-        if lcu.client_locale.is_empty() {
-            state
-                .store
-                .lock()
-                .unwrap()
-                .get_str("i18n")
-                .unwrap_or_else(|| "en".into())
-        } else {
-            lcu.client_locale.clone()
-        }
+        lcu.client_locale.clone()
+    };
+    let locale = if client_locale.is_empty() {
+        state
+            .store
+            .lock()
+            .unwrap()
+            .get_str("i18n")
+            .unwrap_or_else(|| "en".into())
+    } else {
+        client_locale
     };
     if let Some((cached_locale, catalog)) = state.mayhem_catalog.lock().unwrap().clone() {
         if cached_locale == locale {
@@ -837,9 +882,9 @@ async fn mayhem_watch(app: AppHandle) {
         }
     }
 
-    let mut last_level = 0i64;
+    let mut last_tier = 0i64;
+    let mut warmed_locale = warm_locale.clone();
     let mut pending_level = 0i64;
-    let mut was_dead = false;
     let mut fail_shots = 0usize;
     let mut event_active = false;
     let mut capture_until: Option<Instant> = None;
@@ -865,13 +910,25 @@ async fn mayhem_watch(app: AppHandle) {
                 clear_mayhem_event(&app);
                 event_active = false;
             }
-            last_level = 0;
+            last_tier = 0;
             pending_level = 0;
-            was_dead = false;
             fail_shots = 0;
             capture_until = None;
             tokio::time::sleep(Duration::from_secs(2)).await;
             continue;
+        }
+
+        if client_locale != warmed_locale {
+            if let Err(error) = mayhem::warm(&client_locale) {
+                append_log(&format!(
+                    "mayhem: OCR warm-up failed ({client_locale}): {error}"
+                ));
+            }
+            warmed_locale = client_locale.clone();
+        }
+        if phase == "InProgress" && mayhem {
+            /* Warm the catalog outside the 6 s capture window. */
+            let _ = mayhem_catalog(&state).await;
         }
 
         let (level, dead) = {
@@ -881,26 +938,14 @@ async fn mayhem_watch(app: AppHandle) {
                 .and_then(|player| player.get("level"))
                 .and_then(|value| value.as_i64())
                 .unwrap_or(0);
-            let active_name = live
+            let active = live
                 .get("lol:game:live:active_player")
-                .and_then(|player| {
-                    player
-                        .get("summonerName")
-                        .or_else(|| player.get("riotIdGameName"))
-                })
-                .and_then(|value| value.as_str());
+                .cloned()
+                .unwrap_or(Value::Null);
             let dead = live
                 .get("lol:game:live:player_list")
                 .and_then(|value| value.as_array())
-                .and_then(|players| {
-                    players.iter().find(|player| {
-                        let name = player
-                            .get("summonerName")
-                            .or_else(|| player.get("riotIdGameName"))
-                            .and_then(|value| value.as_str());
-                        name.is_some() && name == active_name
-                    })
-                })
+                .and_then(|players| players.iter().find(|player| same_player(&active, player)))
                 .and_then(|player| player.get("isDead"))
                 .and_then(|value| value.as_bool())
                 .unwrap_or(false);
@@ -908,33 +953,48 @@ async fn mayhem_watch(app: AppHandle) {
         };
 
         /* ARAM: Mayhem offers augments at spawn and at levels 7, 11 and 15.
-        The first screen is reported as level 1 or 3 depending on the
-        patch, so both open a capture window. Later screens only appear
-        while the player is dead. */
-        let augment_level = matches!(level, 1 | 3 | 7 | 11 | 15);
-        if augment_level && level != last_level {
-            last_level = level;
-            pending_level = level;
-            capture_until = None;
-            append_log(&format!("mayhem: level {level}, augment pending"));
+        The first screen is reported as level 1 or 3 depending on the patch.
+        Use a tier watermark so skipped levels (6 -> 8) still trigger. */
+        let tier = if level >= 15 {
+            15
+        } else if level >= 11 {
+            11
+        } else if level >= 7 {
+            7
+        } else if level >= 3 {
+            3
+        } else if level >= 1 {
+            1
+        } else {
+            0
+        };
+        if tier > 0 && tier != last_tier {
+            last_tier = tier;
+            pending_level = tier;
+            /* Try briefly at the level-up even if not dead, as insurance
+            against a late isDead flag; retry on death below. */
+            capture_until = Some(Instant::now() + Duration::from_secs(3));
+            next_ocr = Instant::now() + Duration::from_millis(600);
+            append_log(&format!(
+                "mayhem: level {level} tier {tier}, augment pending"
+            ));
         }
 
-        let need_capture = pending_level > 0 && (pending_level == 1 || pending_level == 3 || dead);
         let now = Instant::now();
         let window_open = capture_until
             .map(|deadline| now <= deadline)
             .unwrap_or(false);
+        let need_capture = pending_level > 0 && (pending_level <= 3 || dead || window_open);
         if need_capture && !window_open {
             capture_until = Some(now + Duration::from_secs(6));
             next_ocr = now + Duration::from_millis(600);
             append_log(&format!(
-                "mayhem: level {pending_level} capture window (dead={dead})"
+                "mayhem: tier {pending_level} capture window (dead={dead})"
             ));
         }
         if !need_capture {
             capture_until = None;
         }
-        was_dead = dead;
 
         if pending_level > 0
             && capture_until
@@ -943,6 +1003,7 @@ async fn mayhem_watch(app: AppHandle) {
             && now >= next_ocr
         {
             next_ocr = now + Duration::from_secs(2);
+            let catalog = mayhem_catalog(&state).await.unwrap_or_default();
             let attempt_start = Instant::now();
             let had_overlay = state.overlay_visible.load(Ordering::Relaxed);
             if had_overlay {
@@ -991,7 +1052,6 @@ async fn mayhem_watch(app: AppHandle) {
             }
 
             if let Some(frame) = frame {
-                let catalog = mayhem_catalog(&state).await.unwrap_or_default();
                 let ocr_start = Instant::now();
                 match mayhem_ocr(&frame, &client_locale, &catalog) {
                     Ok((lines, hits)) => {
@@ -1967,24 +2027,10 @@ fn opgg_send(
                 state.store.lock().unwrap().remove(key);
             }
         }
-        "file-cache:set" => {
-            if let (Some(key), Some(value)) = (
-                payload.get("key").and_then(|v| v.as_str()),
-                payload.get("value"),
-            ) {
-                let mut store = state.store.lock().unwrap();
-                store.set(format!("fileCache.{}", key), value.clone());
-            }
-        }
-        "file-cache:remove" => {
-            if let Some(key) = payload.get("key").and_then(|v| v.as_str()) {
-                state
-                    .store
-                    .lock()
-                    .unwrap()
-                    .remove(&format!("fileCache.{}", key));
-            }
-        }
+        /* The renderer keeps these meta blobs in its own memory. Persisting
+        them in settings.json added ~5 MB per locale and was never read
+        back (fileCacheGet only reads fileCacheData), so drop the writes. */
+        "file-cache:set" | "file-cache:remove" => {}
         "i18n-changed" => {
             if let Some(locale) = payload.as_str() {
                 state

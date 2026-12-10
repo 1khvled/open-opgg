@@ -8,13 +8,27 @@ $app = $null
 $server = $null
 $form = $null
 
-function Stop-ProcessTree($id) {
-  if ($id) { & taskkill.exe /PID $id /T /F 2>$null | Out-Null }
+function Stop-ProcessTree($rootId) {
+  if (-not $rootId) { return }
+  $all = Get-CimInstance Win32_Process
+  $ids = New-Object System.Collections.Generic.HashSet[int]
+  [void]$ids.Add([int]$rootId)
+  $changed = $true
+  while ($changed) {
+    $changed = $false
+    foreach ($proc in $all) {
+      if ($ids.Contains([int]$proc.ParentProcessId) -and -not $ids.Contains([int]$proc.ProcessId)) {
+        [void]$ids.Add([int]$proc.ProcessId)
+        $changed = $true
+      }
+    }
+  }
+  foreach ($processId in $ids) { Stop-Process -Id $processId -Force -ErrorAction SilentlyContinue }
 }
 
 try {
   Get-Process -Name 'open-opgg' -ErrorAction SilentlyContinue | Stop-Process -Force
-  Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'mock-lcu\\server.mjs' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+  Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'mock-lcu\server.mjs' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
   Get-Process -Name 'powershell' -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -eq 'Mayhem OCR Test' } | Stop-Process -Force -ErrorAction SilentlyContinue
   Remove-Item (Join-Path $mockDir 'phase.txt') -Force -ErrorAction SilentlyContinue
 

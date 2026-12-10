@@ -91,6 +91,9 @@ once the Rust bridge answers its calls.
 - [x] champion item build pushed to stratumLolItemBuildV3
 - [x] skill order pushed through lol-skill-data and re-sent on level change
 - [x] augment levels 1/3, 7, 11, 15, death-gated after the first screen
+- [x] death identity normalized across summoner/riot IDs; tier watermark
+      handles skipped levels
+- [x] low-confidence two-card frame rejected and saved as a failure crop
 - [x] OCR watcher caches the event and restores it if the overlay is recreated
 - [x] BitBlt capture with a Windows Graphics Capture fallback for black
       exclusive-fullscreen frames
@@ -113,8 +116,8 @@ once the Rust bridge answers its calls.
 
 ## Distribution
 
-- [x] NSIS installer: target/release/bundle/nsis/Open OP.GG_2.3.0_x64-setup.exe
-  (11,926,178 bytes, SHA256 8AE55228...D282CB); installed 2.3.0 verified
+- [x] NSIS installer: target/release/bundle/nsis/Open OP.GG_2.4.0_x64-setup.exe
+  (11,927,249 bytes, SHA256 2F9F4E22...53DA34A9); installed 2.4.0 verified
 - [ ] portable build
 - [x] app icon and metadata
 - [x] headless smoke test (routes, overlay, memory)

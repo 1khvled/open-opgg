@@ -89,6 +89,22 @@ No game-process access, no injection, no upload: the frame stays in memory and
 OCR is local. Borderless/windowed is required; exclusive-fullscreen BitBlt can
 return a black frame, in which case WGC takes over.
 
+## 2.4.0 robustness fixes
+
+- Death detection normalizes summoner/riot IDs (trim, lowercase, strip #tag)
+  and matches any name field on both the active player and the player list.
+- A tier watermark triggers on level crossings, not exact equality, so a
+  skipped 6→8 level still opens the level-7 capture.
+- The catalog and OCR engine are warmed at the InProgress transition, before
+  the overlay is hidden; the client locale catalog is fetched first.
+- Crop retry runs when the full frame has three hits but one is below the
+  confidence threshold.
+- `fileCache.*` is purged from settings and new cache writes are ignored; the
+  store dropped from 5.37 MB to 81 KB and the 5 MB bootstrap blob is gone.
+- `mayhem-low-confidence.ps1` proves a two-card frame is rejected
+  (`published:false`, `reason:fewer-than-3`), saved as a failure crop, and the
+  HUD stays empty.
+
 ## Real-match diagnostics
 
 Every capture writes one JSON object to

@@ -65,6 +65,24 @@ impl Store {
         self.save();
     }
 
+    /// Drop every key beginning with `prefix` in one save. Used to purge the
+    /// multi-megabyte dead fileCache.* blobs from settings.json.
+    pub fn remove_prefix(&mut self, prefix: &str) {
+        let keys: Vec<String> = self
+            .data
+            .keys()
+            .filter(|key| key.starts_with(prefix))
+            .cloned()
+            .collect();
+        if keys.is_empty() {
+            return;
+        }
+        for key in keys {
+            self.data.remove(&key);
+        }
+        self.save();
+    }
+
     pub fn clear(&mut self) {
         self.data.clear();
         self.apply_defaults();
