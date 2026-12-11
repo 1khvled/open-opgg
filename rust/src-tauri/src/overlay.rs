@@ -78,7 +78,7 @@ use windows::Win32::Graphics::Gdi::ClientToScreen;
 use windows::Win32::UI::HiDpi::{GetDpiForSystem, GetDpiForWindow};
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GetAncestor, GetClassNameW, GetClientRect, GetForegroundWindow, GetWindowTextW,
-    GetWindowThreadProcessId, IsWindowVisible, ShowWindow, GA_ROOT, SW_SHOWNOACTIVATE,
+    GetWindowThreadProcessId, IsWindowVisible, ShowWindow, GA_ROOT, SW_HIDE, SW_SHOWNOACTIVATE,
 };
 
 /// Window class used by the League of Legends game client.
@@ -165,6 +165,12 @@ impl WindowSearch {
 /// Class and title are the strong signals (that is what the Riot client sets);
 /// the owning process is only used by the slow fallback path, where the pid
 /// match is itself enough to identify the window.
+fn test_title() -> Option<String> {
+    std::env::var("OPEN_OPGG_LEAGUE_TITLE")
+        .ok()
+        .filter(|title| !title.is_empty())
+}
+
 fn score_window(hwnd: HWND, pids: &[u32]) -> i32 {
     // SAFETY: `hwnd` comes from `EnumWindows`, so it is a live top-level
     // handle for the duration of the callback. Buffers are owned by this frame and
@@ -186,8 +192,26 @@ fn score_window(hwnd: HWND, pids: &[u32]) -> i32 {
         let title_len = GetWindowTextW(hwnd, &mut title_buf);
         let title = wide_to_string(&title_buf, title_len);
 
+        /* Test-only override: match a named fake game window instead of the
+        real client. Never active in production. */
+        if let Some(wanted) = test_title() {
+            let hit = title.eq_ignore_ascii_case(&wanted);
+            return if hit {
+                20 + if IsWindowVisible(hwnd).as_bool() {
+                    2
+                } else {
+                    0
+                }
+            } else {
+                0
+            };
+        }
+
+        let client_class = class.eq_ignore_ascii_case("RCLIENT");
         let class_hit = class.eq_ignore_ascii_case(RIOT_WINDOW_CLASS);
-        let title_hit = title.to_ascii_lowercase().contains("league of legends");
+        /* RCLIENT is the launcher/lobby. It must never be mistaken for the
+        game, even though its title is also "League of Legends". */
+        let title_hit = !client_class && title.to_ascii_lowercase().contains("league of legends");
 
         if !class_hit && !title_hit && !scoped {
             return 0;
@@ -240,6 +264,9 @@ fn run_window_search(pids: Vec<u32>) -> Option<isize> {
 /// resolves the `League of Legends.exe` process and picks the best window owned
 /// by it.
 pub fn find_league_window() -> Option<isize> {
+    if test_title().is_some() {
+        return run_window_search(Vec::new());
+    }
     if let Some(hwnd) = run_window_search(Vec::new()) {
         return Some(hwnd);
     }
@@ -506,6 +533,29 @@ pub fn reset_overlay(window: &WebviewWindow) -> Result<(), String> {
 /// A normal `ShowWindow(SW_SHOW)` steals focus from the full-screen game, which
 /// minimizes it on exclusive-fullscreen setups. The HUD must appear above the
 /// game while the game keeps keyboard focus.
+/// Hides the overlay through Win32.
+///
+/// Tauri's `window.hide()` did not change the OS visibility of this
+/// transparent/no-activate window (verified with IsWindowVisible), so the HUD
+/// stayed on screen. ShowWindow(SW_HIDE) is the primitive that actually works.
+pub fn hide_window(window: &WebviewWindow) -> Result<(), String> {
+    let hwnd = window
+        .hwnd()
+        .map_err(|e| format!("could not read overlay hwnd: {e}"))?;
+    unsafe {
+        let _ = ShowWindow(to_hwnd(hwnd.0 as isize), SW_HIDE);
+    }
+    Ok(())
+}
+
+/// True when the OS reports the overlay window visible.
+pub fn is_window_visible(window: &WebviewWindow) -> bool {
+    window
+        .hwnd()
+        .map(|hwnd| unsafe { IsWindowVisible(to_hwnd(hwnd.0 as isize)).as_bool() })
+        .unwrap_or(false)
+}
+
 pub fn show_no_activate(window: &WebviewWindow) -> Result<(), String> {
     let hwnd = window
         .hwnd()

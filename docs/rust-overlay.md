@@ -105,6 +105,20 @@ return a black frame, in which case WGC takes over.
   (`published:false`, `reason:fewer-than-3`), saved as a failure crop, and the
   HUD stays empty.
 
+### 2.4.4 OS-level hide
+
+- Tauri's `window.hide()` left the transparent/no-activate overlay visible
+  according to `IsWindowVisible`; the focus watcher kept logging but the HUD
+  stayed on screen. The hide path now calls Win32 `ShowWindow(SW_HIDE)`
+  directly, and the watcher uses OS visibility instead of Tauri's cached flag.
+- `mayhem-focus-lifecycle.ps1` drives a test-only focus file and proves
+  show → hide → show → hide at the OS level (`FOCUS_LIFECYCLE_OK`).
+- `find_league_window` now excludes the `RCLIENT` lobby window, so the HUD
+  can never dock to or capture the League client instead of the game.
+- Test-only overrides: `OPEN_OPGG_LEAGUE_TITLE` (fake game window) and
+  `OPEN_OPGG_FORCE_FOCUS_FILE` (focus lifecycle). Neither is set in
+  production.
+
 ### 2.4.3 live-match fixes
 
 The first real Mayhem match (1366×768, fr_FR) exposed two issues that the

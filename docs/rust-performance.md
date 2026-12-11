@@ -35,6 +35,8 @@ network; it is an Electron floor, not a full-UI number.
 | Rust 2.4.2 installed, same | 8 | 131.8 MB | - | - |
 | Rust 2.4.3 live-game gating (real-frame smoke) | 8 | 256.6 MB | - | - |
 | Rust 2.4.3 installed boot (Rust process only) | 1 | 12.2 MB | - | - |
+| Rust 2.4.4 release real-frame smoke | 8 | 224.4 MB | - | - |
+| Rust 2.4.4 installed, same | 8 | 236.1 MB | - | - |
 | Electron minimal harness + same renderer | 4 | 424.8 MB | 421.6 MB | 0.59 % |
 | Electron OP.GG, loading/error | 14 | 510.2 MB | 309.5 MB | 5.31 % |
 
@@ -65,6 +67,11 @@ real-frame run measured 131.8 MB after the idle trim.
 Release build 2.4.3: 14 min 25 s (cold target + concurrent live test),
 NSIS installer 11,930,593 bytes (Open OP.GG_2.4.3_x64-setup.exe, SHA256
 2798C406...C9556AD). settings.json 80,527 bytes.
+
+Release build 2.4.4: 2 min 28 s (warm target), NSIS installer 11,929,902
+bytes (Open OP.GG_2.4.4_x64-setup.exe, SHA256 0DBDDFDE...C475CC).
+settings.json 81,216 bytes. Focus lifecycle test passes; the HUD is hidden at
+the OS level when the game is backgrounded.
 Build artifacts were removed after installation (project 15.69 GB -> 132 MB);
 the installer and portable exe remain in `release/` and on the Desktop.
 

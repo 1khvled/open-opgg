@@ -859,6 +859,15 @@ fn publish_mayhem(app: &AppHandle, state: &AppState, hits: &[mayhem::Hit]) {
 /// resolution changes, and hides it whenever the game is not foreground so it
 /// never floats over the desktop. The poll is cheap (two Win32 rect reads every
 /// 2 s) and does nothing while the HUD is inactive or a capture is in flight.
+/// Test-only: a file that stands in for "the game is foreground" so the
+/// hide/show lifecycle can be driven offline. Never set in production.
+fn forced_focus() -> bool {
+    std::env::var("OPEN_OPGG_FORCE_FOCUS_FILE")
+        .ok()
+        .map(|path| std::path::Path::new(&path).exists())
+        .unwrap_or(false)
+}
+
 async fn overlay_lifecycle_watch(app: AppHandle) {
     let test_mode = std::env::var("OPEN_OPGG_MAYHEM_TEST_WINDOW").is_ok()
         || std::env::var("OPEN_OPGG_HEADLESS").is_ok();
@@ -882,14 +891,14 @@ async fn overlay_lifecycle_watch(app: AppHandle) {
         let Some(window) = app.get_webview_window("overlay") else {
             continue;
         };
-        if !overlay::is_league_foreground() {
-            if window.is_visible().unwrap_or(false) {
-                let _ = window.hide();
+        if !(forced_focus() || overlay::is_league_foreground()) {
+            if overlay::is_window_visible(&window) {
+                let _ = overlay::hide_window(&window);
                 append_log("overlay hidden: game not foreground");
             }
             continue;
         }
-        if !window.is_visible().unwrap_or(true) {
+        if !overlay::is_window_visible(&window) {
             let _ = overlay::reset_overlay(&window);
             let _ = overlay::show_no_activate(&window);
             append_log("overlay shown: game foreground");
@@ -1052,7 +1061,7 @@ async fn mayhem_watch(app: AppHandle) {
                 .unwrap_or(0.0);
             (level, dead, game_time)
         };
-        let focused = test_mode || overlay::is_league_foreground();
+        let focused = test_mode || forced_focus() || overlay::is_league_foreground();
         let game_ready = test_mode || game_time >= 3.0;
 
         /* ARAM: Mayhem offers augments at spawn and at levels 7, 11 and 15.
@@ -1146,7 +1155,7 @@ async fn mayhem_watch(app: AppHandle) {
             let had_overlay = state.overlay_visible.load(Ordering::Relaxed);
             if had_overlay {
                 if let Some(overlay) = app.get_webview_window("overlay") {
-                    let _ = overlay.hide();
+                    let _ = overlay::hide_window(&overlay);
                 }
                 tokio::time::sleep(Duration::from_millis(180)).await;
             }

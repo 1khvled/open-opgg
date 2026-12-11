@@ -124,12 +124,15 @@ once the Rust bridge answers its calls.
 
 ## Distribution
 
-- [x] NSIS installer: release/Open OP.GG Setup 2.4.3.exe
-  (11,930,593 bytes, SHA256 2798C406...C9556AD); installed 2.4.3 verified
+- [x] NSIS installer: release/Open OP.GG Setup 2.4.4.exe
+  (11,929,902 bytes, SHA256 0DBDDFDE...C475CC); installed 2.4.4 verified
 - [x] live-match fixes: foreground-gated capture, HUD hide/show on focus,
       120 s tier deadline, 3 s gameTime gate, 1.8% title threshold,
       line_heights/frame_size diagnostics
-- [x] GitHub release v2.4.3 published with setup + portable assets
+- [x] HUD hide uses Win32 ShowWindow(SW_HIDE); OS visibility drives the
+      watcher; show → hide → show → hide test passes
+- [x] RCLIENT lobby window excluded from game-window selection
+- [x] GitHub release v2.4.4 published with setup + portable assets
 - [x] live update check verified against v2.4.3 (same code path proved with
       v2.4.2: current/latest equal -> status idle, real repo URL)
 - [x] WebView2 download bootstrapper present in the generated NSIS script

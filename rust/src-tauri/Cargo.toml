@@ -1,6 +1,6 @@
 [package]
 name = "open-opgg"
-version = "2.4.3"
+version = "2.4.4"
 description = "Open-source, ad-free, telemetry-free OP.GG desktop companion, rebuilt in Rust"
 authors = ["Open Source Community"]
 license = "MIT"

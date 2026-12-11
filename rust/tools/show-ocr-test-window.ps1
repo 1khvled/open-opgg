@@ -1,8 +1,9 @@
+param([string]$Title = 'Mayhem OCR Test')
 Add-Type -AssemblyName System.Windows.Forms,System.Drawing
 $root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 $mode = $env:MAYHEM_TEST_FRAME
 $form = New-Object System.Windows.Forms.Form
-$form.Text = 'Mayhem OCR Test'
+$form.Text = $Title
 if ($mode -eq 'real') {
   $image = Join-Path $root 'docs\verify\mayhem-real-frame.png'
   $form.FormBorderStyle = 'None'

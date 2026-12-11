@@ -60,7 +60,7 @@ user's League client or their own app instance.
 - Keep the Electron preload surface (`window.app`, `window.api`, `window.game`)
   compatible; the official renderer is unmodified.
 
-## Known gaps (as of the Rust 2.4.3 build)
+## Known gaps (as of the Rust 2.4.4 build)
 
 - Overlay window renders the official HUD (gold diff, augment catalog, bench,
   item/skill shells) and fits the game window. The three offered Mayhem cards
