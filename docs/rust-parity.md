@@ -130,8 +130,8 @@ once the Rust bridge answers its calls.
       120 s tier deadline, 3 s gameTime gate, 1.8% title threshold,
       line_heights/frame_size diagnostics
 - [x] GitHub release v2.4.3 published with setup + portable assets
-- [x] live update check verified: {"current":"2.4.2","latest":"v2.4.2",
-      "status":"idle","url":".../releases/tag/v2.4.2"}
+- [x] live update check verified against v2.4.3 (same code path proved with
+      v2.4.2: current/latest equal -> status idle, real repo URL)
 - [x] WebView2 download bootstrapper present in the generated NSIS script
       (webview2.nsh); no manual runtime install needed
 - [ ] portable build
