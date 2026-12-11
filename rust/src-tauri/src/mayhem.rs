@@ -256,10 +256,11 @@ fn normalize(value: &str) -> String {
 /// so item/ability descriptions cannot masquerade as a card title.
 pub fn detect(lines: &[OcrLine], catalog: &[Augment], width: u32, height: u32) -> Vec<Hit> {
     let mut best: Vec<Hit> = Vec::new();
-    /* Scale the title/slot thresholds with the captured frame. At 1366x768
-    this is ~16 px and 43 px; at 1080p ~23 px and 60 px; at 4K the cap is
-    40 px / 120 px. */
-    let title_min = (height as f32 * 0.021).clamp(12.0, 40.0);
+    /* Scale the title/slot thresholds with the captured frame. The live
+    1366x768 card titles measured ~14-15 px, so 2.1% was too strict and
+    dropped two of three cards. 1.8% gives ~14 px at 768p, ~19 px at 1080p
+    and ~26 px at 1440p; the clamp keeps low-res and 4K sane. */
+    let title_min = (height as f32 * 0.018).clamp(11.0, 36.0);
     let slot_dx = (60.0 * width as f32 / 1920.0).clamp(30.0, 120.0);
     let slot_dy = (80.0 * height as f32 / 1080.0).clamp(40.0, 160.0);
 

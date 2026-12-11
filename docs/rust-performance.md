@@ -33,6 +33,8 @@ network; it is an Electron floor, not a full-UI number.
 | Rust 2.4.1 installed, same | 8 | 220.7 MB | - | - |
 | Rust 2.4.2 lifecycle fixes | 8 | 193.3 MB | - | - |
 | Rust 2.4.2 installed, same | 8 | 131.8 MB | - | - |
+| Rust 2.4.3 live-game gating (real-frame smoke) | 8 | 256.6 MB | - | - |
+| Rust 2.4.3 installed boot (Rust process only) | 1 | 12.2 MB | - | - |
 | Electron minimal harness + same renderer | 4 | 424.8 MB | 421.6 MB | 0.59 % |
 | Electron OP.GG, loading/error | 14 | 510.2 MB | 309.5 MB | 5.31 % |
 
@@ -59,6 +61,10 @@ version comparison work. The generated NSIS script includes `webview2.nsh`
 Release build 2.4.2: 8 min 38 s, NSIS installer 11,928,541 bytes
 (Open OP.GG_2.4.2_x64-setup.exe, SHA256 97BEE2C1...9D30FD). The installed
 real-frame run measured 131.8 MB after the idle trim.
+
+Release build 2.4.3: 14 min 25 s (cold target + concurrent live test),
+NSIS installer 11,930,593 bytes (Open OP.GG_2.4.3_x64-setup.exe, SHA256
+2798C406...C9556AD). settings.json 80,527 bytes.
 Build artifacts were removed after installation (project 15.69 GB -> 132 MB);
 the installer and portable exe remain in `release/` and on the Desktop.
 

@@ -105,6 +105,25 @@ return a black frame, in which case WGC takes over.
   (`published:false`, `reason:fewer-than-3`), saved as a failure crop, and the
   HUD stays empty.
 
+### 2.4.3 live-match fixes
+
+The first real Mayhem match (1366×768, fr_FR) exposed two issues that the
+synthetic smokes could not:
+
+- While the game was alt-tabbed, BitBlt read the desktop/browser underneath
+  and the tier-1 retry loop kept OCRing it every ~2 s. Captures are now
+  gated on `is_league_foreground()`; the HUD hides when the game loses focus
+  and re-shows when it returns. Pending tiers get a 120 s deadline instead of
+  retrying forever.
+- The loading screen reports level 1 before the match starts. A `gameTime`
+  gate (>= 3 s) skips it, so the first capture lands on the augment offer.
+- The live card titles measured ~14–15 px at 768p; the 2.1% height filter
+  (~16 px) dropped two of the three French titles (`Corps céleste`,
+  `Surcharge`) while `Sniper` passed. The threshold is now 1.8% (≈14 px).
+
+Failure entries now log `line_heights` and `frame_size` so the next live
+miss can be diagnosed from `mayhem.jsonl` without guessing.
+
 ### 2.4.2 lifecycle fixes
 
 - Closing the HUD by any path (close button, parent destroy) now clears

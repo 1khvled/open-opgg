@@ -855,15 +855,18 @@ fn publish_mayhem(app: &AppHandle, state: &AppState, hits: &[mayhem::Hit]) {
     );
 }
 
-/// Watches Mayhem level-ups, captures the game client without the overlay on
-/// top, OCRs the three augment titles and publishes the official
-/// `lol:mayhem.gepEvent` status. No game-process access.
 /// Keeps the full-screen HUD aligned when the game window is moved or its
-/// resolution changes. The poll is cheap (two Win32 rect reads every 2 s) and
-/// does nothing while the HUD is hidden or a capture is in flight.
-async fn overlay_geometry_watch(app: AppHandle) {
+/// resolution changes, and hides it whenever the game is not foreground so it
+/// never floats over the desktop. The poll is cheap (two Win32 rect reads every
+/// 2 s) and does nothing while the HUD is inactive or a capture is in flight.
+async fn overlay_lifecycle_watch(app: AppHandle) {
+    let test_mode = std::env::var("OPEN_OPGG_MAYHEM_TEST_WINDOW").is_ok()
+        || std::env::var("OPEN_OPGG_HEADLESS").is_ok();
     loop {
         tokio::time::sleep(Duration::from_secs(2)).await;
+        if test_mode {
+            continue;
+        }
         let Some(state) = app.try_state::<AppState>() else {
             continue;
         };
@@ -872,9 +875,26 @@ async fn overlay_geometry_watch(app: AppHandle) {
         {
             continue;
         }
+        let phase = state.lcu.lock().unwrap().phase.clone();
+        if phase != "InProgress" {
+            continue;
+        }
         let Some(window) = app.get_webview_window("overlay") else {
             continue;
         };
+        if !overlay::is_league_foreground() {
+            if window.is_visible().unwrap_or(false) {
+                let _ = window.hide();
+                append_log("overlay hidden: game not foreground");
+            }
+            continue;
+        }
+        if !window.is_visible().unwrap_or(true) {
+            let _ = overlay::reset_overlay(&window);
+            let _ = overlay::show_no_activate(&window);
+            append_log("overlay shown: game foreground");
+            continue;
+        }
         let Some(hwnd) = overlay::find_league_window() else {
             continue;
         };
@@ -901,7 +921,14 @@ async fn overlay_geometry_watch(app: AppHandle) {
     }
 }
 
+/// Watches Mayhem level-ups, captures the game client without the overlay on
+/// top, OCRs the three augment titles and publishes the official
+/// `lol:mayhem.gepEvent` status. No game-process access.
 async fn mayhem_watch(app: AppHandle) {
+    /* The smoke scripts drive a fake OCR window; they cannot be "League
+    foreground", so the focus/game-time gates are bypassed there. */
+    let test_mode = std::env::var("OPEN_OPGG_MAYHEM_TEST_WINDOW").is_ok()
+        || std::env::var("OPEN_OPGG_MAYHEM_TEST_HOOK").is_ok();
     let warm_locale = {
         let state = app.state::<AppState>();
         let lcu = state.lcu.lock().unwrap();
@@ -953,6 +980,7 @@ async fn mayhem_watch(app: AppHandle) {
     let mut last_tier = 0i64;
     let mut warmed_locale = warm_locale.clone();
     let mut pending_level = 0i64;
+    let mut pending_deadline: Option<Instant> = None;
     let mut fail_shots = 0usize;
     let mut event_active = false;
     let mut capture_until: Option<Instant> = None;
@@ -980,6 +1008,7 @@ async fn mayhem_watch(app: AppHandle) {
             }
             last_tier = 0;
             pending_level = 0;
+            pending_deadline = None;
             fail_shots = 0;
             capture_until = None;
             tokio::time::sleep(Duration::from_secs(2)).await;
@@ -999,7 +1028,7 @@ async fn mayhem_watch(app: AppHandle) {
             let _ = mayhem_catalog(&state).await;
         }
 
-        let (level, dead) = {
+        let (level, dead, game_time) = {
             let live = state.live_status.lock().unwrap();
             let level = live
                 .get("lol:game:live:active_player")
@@ -1017,8 +1046,14 @@ async fn mayhem_watch(app: AppHandle) {
                 .and_then(|player| player.get("isDead"))
                 .and_then(|value| value.as_bool())
                 .unwrap_or(false);
-            (level, dead)
+            let game_time = live
+                .get("lol:game:live:game_time")
+                .and_then(|value| value.as_f64())
+                .unwrap_or(0.0);
+            (level, dead, game_time)
         };
+        let focused = test_mode || overlay::is_league_foreground();
+        let game_ready = test_mode || game_time >= 3.0;
 
         /* ARAM: Mayhem offers augments at spawn and at levels 7, 11 and 15.
         The first screen is reported as level 1 or 3 depending on the patch.
@@ -1036,28 +1071,61 @@ async fn mayhem_watch(app: AppHandle) {
         } else {
             0
         };
-        if tier > 0 && tier != last_tier {
+        let now = Instant::now();
+        if tier > 0 && tier != last_tier && game_ready {
             last_tier = tier;
             pending_level = tier;
-            /* Try briefly at the level-up even if not dead, as insurance
-            against a late isDead flag; retry on death below. */
-            capture_until = Some(Instant::now() + Duration::from_secs(3));
-            next_ocr = Instant::now() + Duration::from_millis(600);
+            pending_deadline = if focused {
+                Some(now + Duration::from_secs(120))
+            } else {
+                None
+            };
+            if focused {
+                /* Try briefly at the level-up even if not dead, as insurance
+                against a late isDead flag; retry on death below. */
+                capture_until = Some(now + Duration::from_secs(3));
+                next_ocr = now + Duration::from_millis(600);
+            }
             append_log(&format!(
-                "mayhem: level {level} tier {tier}, augment pending"
+                "mayhem: level {level} tier {tier}, augment pending (focused={focused})"
             ));
         }
 
-        let now = Instant::now();
+        /* A player who alt-tabs during the offer gets a fresh 2 min window
+        when they return, instead of the always-on OCR loop this used to
+        run while the game sat in the background. */
+        if focused && pending_level > 0 && pending_deadline.is_none() {
+            pending_deadline = Some(now + Duration::from_secs(120));
+            capture_until = Some(now + Duration::from_secs(6));
+            next_ocr = now + Duration::from_millis(600);
+            append_log(&format!(
+                "mayhem: tier {pending_level} capture resumed (game foreground)"
+            ));
+        }
+        if pending_level > 0
+            && pending_deadline
+                .map(|deadline| now > deadline)
+                .unwrap_or(false)
+        {
+            append_log(&format!("mayhem: tier {pending_level} capture expired"));
+            pending_level = 0;
+            pending_deadline = None;
+            capture_until = None;
+        }
+
         let window_open = capture_until
             .map(|deadline| now <= deadline)
             .unwrap_or(false);
-        let need_capture = pending_level > 0 && (pending_level <= 3 || dead || window_open);
+        /* Never capture a backgrounded game: BitBlt would read whatever is
+        on top of the game window (the desktop/browser). Keep pending_level
+        so the capture reopens when the player returns. */
+        let need_capture =
+            focused && pending_level > 0 && (pending_level <= 3 || dead || window_open);
         if need_capture && !window_open {
             capture_until = Some(now + Duration::from_secs(6));
             next_ocr = now + Duration::from_millis(600);
             append_log(&format!(
-                "mayhem: tier {pending_level} capture window (dead={dead})"
+                "mayhem: tier {pending_level} capture window (dead={dead}, focused={focused})"
             ));
         }
         if !need_capture {
@@ -1065,6 +1133,7 @@ async fn mayhem_watch(app: AppHandle) {
         }
 
         if pending_level > 0
+            && focused
             && capture_until
                 .map(|deadline| now <= deadline)
                 .unwrap_or(false)
@@ -1149,6 +1218,10 @@ async fn mayhem_watch(app: AppHandle) {
                             "ocr_ms": ocr_ms,
                             "catalog": catalog.len(),
                             "lines": lines.iter().map(|line| line.text.as_str()).collect::<Vec<_>>(),
+                            "line_heights": lines.iter().take(24).map(|line| {
+                                line.words.iter().map(|word| word.height).fold(0.0, f32::max)
+                            }).collect::<Vec<_>>(),
+                            "frame_size": [frame.width, frame.height],
                             "hits": hit_json,
                             "confident": confident
                         });
@@ -1158,6 +1231,7 @@ async fn mayhem_watch(app: AppHandle) {
                             std::thread::spawn(trim_working_set);
                             event_active = true;
                             pending_level = 0;
+                            pending_deadline = None;
                             capture_until = None;
                             entry["published"] = json!(true);
                             entry["total_ms"] = json!(attempt_start.elapsed().as_millis() as u64);
@@ -1443,6 +1517,7 @@ async fn poll_lcu(app: AppHandle) {
                         "lol:game:live:stats": value.pointer("/activePlayer/championStats").cloned().unwrap_or(Value::Null),
                         "lol:game:live:summoners": value.pointer("/activePlayer/summonerSpells").cloned().unwrap_or(Value::Null),
                         "lol:game:live:diff": diff,
+                        "lol:game:live:game_time": value.pointer("/gameData/gameTime").cloned().unwrap_or(json!(0)),
                         "lol:game:live:next_ability_level": next_ability_level,
                         "lol:game:live:ingame": true,
                         "lol:game:phase:loading": false,
@@ -2261,7 +2336,7 @@ fn main() {
             tauri::async_runtime::spawn(mayhem_watch(handle));
 
             let handle = app.handle().clone();
-            tauri::async_runtime::spawn(overlay_geometry_watch(handle));
+            tauri::async_runtime::spawn(overlay_lifecycle_watch(handle));
 
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(detect_geo(handle));

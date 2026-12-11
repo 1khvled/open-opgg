@@ -124,9 +124,12 @@ once the Rust bridge answers its calls.
 
 ## Distribution
 
-- [x] NSIS installer: release/Open OP.GG Setup 2.4.2.exe
-  (11,928,541 bytes, SHA256 97BEE2C1...9D30FD); installed 2.4.2 verified
-- [x] GitHub release v2.4.2 published with setup + portable assets
+- [x] NSIS installer: release/Open OP.GG Setup 2.4.3.exe
+  (11,930,593 bytes, SHA256 2798C406...C9556AD); installed 2.4.3 verified
+- [x] live-match fixes: foreground-gated capture, HUD hide/show on focus,
+      120 s tier deadline, 3 s gameTime gate, 1.8% title threshold,
+      line_heights/frame_size diagnostics
+- [x] GitHub release v2.4.3 published with setup + portable assets
 - [x] live update check verified: {"current":"2.4.2","latest":"v2.4.2",
       "status":"idle","url":".../releases/tag/v2.4.2"}
 - [x] WebView2 download bootstrapper present in the generated NSIS script
